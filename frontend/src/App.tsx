@@ -16,6 +16,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   MicIcon,
   SearchIcon,
@@ -31,6 +32,8 @@ interface Turn {
   isStreaming: boolean
   error?: string
 }
+
+type OpenTray = 'crops' | 'states' | null
 
 let nextId = 1
 
@@ -124,10 +127,35 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
   const [chartModes, setChartModes] = useState<Record<number, 'bar' | 'line'>>({})
   const [copiedId, setCopiedId] = useState<number | null>(null)
+  const [openTray, setOpenTray] = useState<OpenTray>(null)
   const started = useRef(false)
   const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const dockRef = useRef<HTMLDivElement>(null)
+  const closeTimer = useRef<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current)
+      closeTimer.current = null
+    }
+  }, [])
+
+  const openMenu = useCallback(
+    (tray: OpenTray) => {
+      clearCloseTimer()
+      setOpenTray(tray)
+    },
+    [clearCloseTimer],
+  )
+
+  const scheduleCloseMenu = useCallback(() => {
+    clearCloseTimer()
+    closeTimer.current = window.setTimeout(() => {
+      setOpenTray(null)
+    }, 150)
+  }, [clearCloseTimer])
 
   const stopActive = useCallback(() => {
     if (abortRef.current) {
@@ -154,13 +182,13 @@ export default function App() {
       const q = text.trim()
       if (!q) return
 
-      // Cancel any previous in-flight stream cleanly before launching the new one
+      setOpenTray(null)
+
       if (abortRef.current) {
         abortRef.current.abort()
         abortRef.current = null
       }
 
-      // Send oldest-first history so parser follow-up resolution walks backwards accurately
       const history: HistoryTurn[] = turns
         .filter((t) => t.result !== null)
         .slice(0, 6)
@@ -255,9 +283,7 @@ export default function App() {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return
         }
-        setTurns((prev) =>
-          prev.filter((t) => !(t.id === turnId && t.result === null)),
-        )
+        setTurns((prev) => prev.filter((t) => !(t.id === turnId && t.result === null)))
         setError(
           'Could not reach the backend server. Start it with: cd backend && python -m uvicorn main:app --port 8000 --reload',
         )
@@ -286,17 +312,31 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Quick `/` keyboard shortcut to focus search
+  // Keyboard shortcuts (`/` focuses search, `Escape` closes hover/click tray)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenTray(null)
+        return
+      }
       if (e.key === '/' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
         e.preventDefault()
         inputRef.current?.focus()
       }
     }
+    const onPointerDown = (e: MouseEvent) => {
+      if (dockRef.current && !dockRef.current.contains(e.target as Node)) {
+        setOpenTray(null)
+      }
+    }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+    window.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onPointerDown)
+      clearCloseTimer()
+    }
+  }, [clearCloseTimer])
 
   const hasResult = turns.length > 0
   const latest = turns[0]
@@ -308,6 +348,7 @@ export default function App() {
 
   function reset() {
     stopActive()
+    setOpenTray(null)
     window.history.replaceState({}, '', '/')
     setTurns([])
     setQuestion('')
@@ -477,50 +518,100 @@ export default function App() {
 
           {meta && (
             <div className="home-bottom">
-              <section className="result-directory" aria-label="Tracked commodities and states">
-                <div className="dir-card">
-                  <div className="dir-card-head">
-                    <h2>Tracked Vegetables &amp; Crops</h2>
-                    <span>{hasResult ? `${meta.commodities.length} crops` : `${meta.commodities.length} wholesale commodities`}</span>
-                  </div>
-                  <div className="result-dir-pills result-dir-pills-crops">
-                    {meta.commodities.map((c) => {
-                      const isActive = hasResult && activeCommodity.toLowerCase() === c.toLowerCase()
-                      return (
-                        <button
-                          key={c}
-                          type="button"
-                          className={`scope-pill scope-pill-action ${isActive ? 'scope-pill-active' : ''}`}
-                          onClick={() => void run(c)}
-                        >
-                          {c}
-                        </button>
-                      )
-                    })}
+              <div
+                ref={dockRef}
+                className="browse-dock"
+                role="region"
+                aria-label="Tracked commodities and states"
+              >
+                <div
+                  className={`browse-group ${openTray === 'crops' ? 'is-open' : ''}`}
+                  onMouseEnter={() => openMenu('crops')}
+                  onMouseLeave={scheduleCloseMenu}
+                >
+                  <button
+                    type="button"
+                    className="browse-trigger"
+                    aria-expanded={openTray === 'crops'}
+                    aria-controls="tray-crops"
+                    onClick={() => openMenu(openTray === 'crops' ? null : 'crops')}
+                  >
+                    <span>Tracked Crops</span>
+                    {hasResult && activeCommodity ? (
+                      <span className="browse-active-pill">{activeCommodity}</span>
+                    ) : (
+                      <span className="browse-count">{meta.commodities.length}</span>
+                    )}
+                    <span className="browse-chevron" aria-hidden="true">
+                      <ChevronDownIcon />
+                    </span>
+                  </button>
+
+                  <div id="tray-crops" className="browse-popover browse-popover-crops">
+                    <div className="browse-popover-head">
+                      <h2>Tracked Vegetables &amp; Crops</h2>
+                      <span>{meta.commodities.length} wholesale commodities</span>
+                    </div>
+                    <div className="result-dir-pills-crops">
+                      {meta.commodities.map((c) => {
+                        const isActive = hasResult && activeCommodity.toLowerCase() === c.toLowerCase()
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            className={`scope-pill scope-pill-action ${isActive ? 'scope-pill-active' : ''}`}
+                            onClick={() => void run(c)}
+                          >
+                            {c}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
                 </div>
-                <div className="dir-card">
-                  <div className="dir-card-head">
-                    <h2>Covered States</h2>
-                    <span>{hasResult ? `${meta.states.length} states` : `${meta.states.length} AGMARKNET regions`}</span>
-                  </div>
-                  <div className="result-dir-pills result-dir-pills-states">
-                    {meta.states.map((s) => {
-                      const crop = (activeCommodity || 'tomato').toLowerCase()
-                      return (
-                        <button
-                          key={s}
-                          type="button"
-                          className="scope-pill"
-                          onClick={() => void run(`Which market has the lowest ${crop} price in ${s}?`)}
-                        >
-                          {s}
-                        </button>
-                      )
-                    })}
+
+                <div
+                  className={`browse-group ${openTray === 'states' ? 'is-open' : ''}`}
+                  onMouseEnter={() => openMenu('states')}
+                  onMouseLeave={scheduleCloseMenu}
+                >
+                  <button
+                    type="button"
+                    className="browse-trigger"
+                    aria-expanded={openTray === 'states'}
+                    aria-controls="tray-states"
+                    onClick={() => openMenu(openTray === 'states' ? null : 'states')}
+                  >
+                    <span>Covered States</span>
+                    <span className="browse-count">{meta.states.length}</span>
+                    <span className="browse-chevron" aria-hidden="true">
+                      <ChevronDownIcon />
+                    </span>
+                  </button>
+
+                  <div id="tray-states" className="browse-popover browse-popover-states">
+                    <div className="browse-popover-head">
+                      <h2>Covered States</h2>
+                      <span>{meta.states.length} AGMARKNET regions</span>
+                    </div>
+                    <div className="result-dir-pills-states">
+                      {meta.states.map((s) => {
+                        const crop = (activeCommodity || 'tomato').toLowerCase()
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            className="scope-pill"
+                            onClick={() => void run(`Which market has the lowest ${crop} price in ${s}?`)}
+                          >
+                            {s}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
                 </div>
-              </section>
+              </div>
 
               {!hasResult && (
                 <section className="coverage" aria-label="Dataset coverage">
