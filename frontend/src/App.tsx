@@ -216,9 +216,13 @@ export default function App() {
       const url = new URL(window.location.href)
       url.searchParams.set('q', q)
       window.history.replaceState({}, '', url)
-      requestAnimationFrame(() =>
-        threadRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
-      )
+      requestAnimationFrame(() => {
+        if (window.scrollY > 120) {
+          threadRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' })
+        }
+      })
 
       try {
         await askQuestionStream(
@@ -312,7 +316,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Keyboard shortcuts (`/` focuses search, `Escape` closes hover/click tray)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -383,8 +386,8 @@ export default function App() {
     <>
       <a className="skip-link" href="#mandi-search">Skip to search</a>
 
-      <main className={`page ${hasResult ? 'page-result' : 'page-home'}`}>
-        <header className="topbar">
+      <header className="topbar">
+        <div className="topbar-inner">
           <a
             className="logo-mini"
             href="/"
@@ -408,10 +411,12 @@ export default function App() {
               {engineLabel}
             </span>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <section className={`hero ${hasResult ? 'hero-compact' : ''}`}>
-          <div className="hero-head">
+      <main className={`page ${hasResult ? 'page-result' : 'page-home'}`}>
+        <div className={`workbench-center hero ${hasResult ? 'hero-compact' : ''}`}>
+          <section className="hero-head">
             <h1>
               Indian <em>Mandi Price</em> Portal
             </h1>
@@ -424,62 +429,170 @@ export default function App() {
                 Wholesale AGMARKNET rates (₹/quintal) across {meta?.commodities.length ?? 6} commodities and {meta?.states.length ?? 12} states.
               </p>
             )}
-          </div>
+          </section>
 
           <div className="hero-search-block">
-            <form
-              className={`search-wrap ${isVoiceBusy ? 'is-listening' : ''}`}
-              onSubmit={(e) => {
-                e.preventDefault()
-                void run(question)
-              }}
-            >
-              <span className="search-lead-icon" aria-hidden="true">
-                <SearchIcon />
-              </span>
-              <input
-                ref={inputRef}
-                id="mandi-search"
-                autoFocus
-                placeholder={
-                  speech.status === 'listening'
-                    ? 'Listening… speak your question'
-                    : speech.status === 'transcribing'
-                      ? 'Transcribing with Groq Whisper…'
-                      : 'Ask anything… e.g. Which market has the cheapest tomato?'
-                }
-                value={isVoiceBusy && speech.interim ? speech.interim : question}
-                onChange={(e) => setQuestion(e.target.value)}
-                aria-label="Ask a question"
-              />
-              <button
-                type="button"
-                className={`mic ${isVoiceBusy ? 'mic-active' : ''}`}
-                title={
-                  speech.status === 'unsupported'
-                    ? 'Voice needs Chrome or Edge'
-                    : status?.stt_available
-                      ? `Ask by voice (Groq ${status.stt_model ?? 'Whisper'})`
-                      : 'Ask by voice'
-                }
-                aria-label={speech.status === 'listening' ? 'Stop listening' : 'Ask by voice'}
-                aria-pressed={speech.status === 'listening'}
-                disabled={speech.status === 'transcribing'}
-                onClick={toggleMic}
+            <div className="search-card">
+              <form
+                className={`search-wrap ${isVoiceBusy ? 'is-listening' : ''}`}
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void run(question)
+                }}
               >
-                <MicIcon />
-              </button>
-              {loading && !question.trim() ? (
-                <button type="button" className="btn btn-stop" onClick={stopActive}>
-                  <StopIcon />
-                  <span>Stop</span>
-                </button>
-              ) : (
-                <button type="submit" className="btn">
-                  Search
-                </button>
+                <div className="search-field">
+                  <span className="search-lead-icon" aria-hidden="true">
+                    <SearchIcon />
+                  </span>
+                  <input
+                    ref={inputRef}
+                    id="mandi-search"
+                    autoFocus
+                    placeholder={
+                      speech.status === 'listening'
+                        ? 'Listening… speak your question'
+                        : speech.status === 'transcribing'
+                          ? 'Transcribing with Groq Whisper…'
+                          : 'Ask anything… e.g. Which market has the cheapest tomato?'
+                    }
+                    value={isVoiceBusy && speech.interim ? speech.interim : question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                    aria-label="Ask a question"
+                  />
+                  <button
+                    type="button"
+                    className={`mic ${isVoiceBusy ? 'mic-active' : ''}`}
+                    title={
+                      speech.status === 'unsupported'
+                        ? 'Voice needs Chrome or Edge'
+                        : status?.stt_available
+                          ? `Ask by voice (Groq ${status.stt_model ?? 'Whisper'})`
+                          : 'Ask by voice'
+                    }
+                    aria-label={speech.status === 'listening' ? 'Stop listening' : 'Ask by voice'}
+                    aria-pressed={speech.status === 'listening'}
+                    disabled={speech.status === 'transcribing'}
+                    onClick={toggleMic}
+                  >
+                    <MicIcon />
+                  </button>
+                </div>
+
+                {loading && !question.trim() ? (
+                  <button type="button" className="btn btn-stop" onClick={stopActive}>
+                    <StopIcon />
+                    <span>Stop</span>
+                  </button>
+                ) : (
+                  <button type="submit" className="btn">
+                    Search
+                  </button>
+                )}
+              </form>
+
+              {meta && (
+                <div className="search-card-meta">
+                  <div
+                    ref={dockRef}
+                    className="browse-dock"
+                    role="region"
+                    aria-label="Tracked commodities and states"
+                  >
+                    <div
+                      className={`browse-group ${openTray === 'crops' ? 'is-open' : ''}`}
+                      onMouseEnter={() => openMenu('crops')}
+                      onMouseLeave={scheduleCloseMenu}
+                    >
+                      <button
+                        type="button"
+                        className="browse-trigger"
+                        aria-expanded={openTray === 'crops'}
+                        aria-controls="tray-crops"
+                        onClick={() => openMenu(openTray === 'crops' ? null : 'crops')}
+                      >
+                        <span>Tracked Crops</span>
+                        {hasResult && activeCommodity ? (
+                          <span className="browse-active-pill">{activeCommodity}</span>
+                        ) : (
+                          <span className="browse-count">{meta.commodities.length}</span>
+                        )}
+                        <span className="browse-chevron" aria-hidden="true">
+                          <ChevronDownIcon />
+                        </span>
+                      </button>
+
+                      <div id="tray-crops" className="browse-popover browse-popover-crops">
+                        <div className="browse-popover-head">
+                          <h2>Tracked Vegetables &amp; Crops</h2>
+                          <span>{meta.commodities.length} wholesale commodities</span>
+                        </div>
+                        <div className="result-dir-pills-crops">
+                          {meta.commodities.map((c) => {
+                            const isActive = hasResult && activeCommodity.toLowerCase() === c.toLowerCase()
+                            return (
+                              <button
+                                key={c}
+                                type="button"
+                                className={`scope-pill scope-pill-action ${isActive ? 'scope-pill-active' : ''}`}
+                                onClick={() => void run(c)}
+                              >
+                                {c}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`browse-group ${openTray === 'states' ? 'is-open' : ''}`}
+                      onMouseEnter={() => openMenu('states')}
+                      onMouseLeave={scheduleCloseMenu}
+                    >
+                      <button
+                        type="button"
+                        className="browse-trigger"
+                        aria-expanded={openTray === 'states'}
+                        aria-controls="tray-states"
+                        onClick={() => openMenu(openTray === 'states' ? null : 'states')}
+                      >
+                        <span>Covered States</span>
+                        <span className="browse-count">{meta.states.length}</span>
+                        <span className="browse-chevron" aria-hidden="true">
+                          <ChevronDownIcon />
+                        </span>
+                      </button>
+
+                      <div id="tray-states" className="browse-popover browse-popover-states">
+                        <div className="browse-popover-head">
+                          <h2>Covered States</h2>
+                          <span>{meta.states.length} AGMARKNET regions</span>
+                        </div>
+                        <div className="result-dir-pills-states">
+                          {meta.states.map((s) => {
+                            const crop = (activeCommodity || 'tomato').toLowerCase()
+                            return (
+                              <button
+                                key={s}
+                                type="button"
+                                className="scope-pill"
+                                onClick={() => void run(`Which market has the lowest ${crop} price in ${s}?`)}
+                              >
+                                {s}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <span className="search-meta-hint">
+                    Hover to browse · Wholesale ₹/quintal
+                  </span>
+                </div>
               )}
-            </form>
+            </div>
 
             {isVoiceBusy && (
               <div className="voice-note" aria-live="polite">
@@ -515,127 +628,30 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
 
-          {meta && (
-            <div className="home-bottom">
-              <div
-                ref={dockRef}
-                className="browse-dock"
-                role="region"
-                aria-label="Tracked commodities and states"
-              >
-                <div
-                  className={`browse-group ${openTray === 'crops' ? 'is-open' : ''}`}
-                  onMouseEnter={() => openMenu('crops')}
-                  onMouseLeave={scheduleCloseMenu}
-                >
-                  <button
-                    type="button"
-                    className="browse-trigger"
-                    aria-expanded={openTray === 'crops'}
-                    aria-controls="tray-crops"
-                    onClick={() => openMenu(openTray === 'crops' ? null : 'crops')}
-                  >
-                    <span>Tracked Crops</span>
-                    {hasResult && activeCommodity ? (
-                      <span className="browse-active-pill">{activeCommodity}</span>
-                    ) : (
-                      <span className="browse-count">{meta.commodities.length}</span>
-                    )}
-                    <span className="browse-chevron" aria-hidden="true">
-                      <ChevronDownIcon />
-                    </span>
-                  </button>
-
-                  <div id="tray-crops" className="browse-popover browse-popover-crops">
-                    <div className="browse-popover-head">
-                      <h2>Tracked Vegetables &amp; Crops</h2>
-                      <span>{meta.commodities.length} wholesale commodities</span>
-                    </div>
-                    <div className="result-dir-pills-crops">
-                      {meta.commodities.map((c) => {
-                        const isActive = hasResult && activeCommodity.toLowerCase() === c.toLowerCase()
-                        return (
-                          <button
-                            key={c}
-                            type="button"
-                            className={`scope-pill scope-pill-action ${isActive ? 'scope-pill-active' : ''}`}
-                            onClick={() => void run(c)}
-                          >
-                            {c}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  className={`browse-group ${openTray === 'states' ? 'is-open' : ''}`}
-                  onMouseEnter={() => openMenu('states')}
-                  onMouseLeave={scheduleCloseMenu}
-                >
-                  <button
-                    type="button"
-                    className="browse-trigger"
-                    aria-expanded={openTray === 'states'}
-                    aria-controls="tray-states"
-                    onClick={() => openMenu(openTray === 'states' ? null : 'states')}
-                  >
-                    <span>Covered States</span>
-                    <span className="browse-count">{meta.states.length}</span>
-                    <span className="browse-chevron" aria-hidden="true">
-                      <ChevronDownIcon />
-                    </span>
-                  </button>
-
-                  <div id="tray-states" className="browse-popover browse-popover-states">
-                    <div className="browse-popover-head">
-                      <h2>Covered States</h2>
-                      <span>{meta.states.length} AGMARKNET regions</span>
-                    </div>
-                    <div className="result-dir-pills-states">
-                      {meta.states.map((s) => {
-                        const crop = (activeCommodity || 'tomato').toLowerCase()
-                        return (
-                          <button
-                            key={s}
-                            type="button"
-                            className="scope-pill"
-                            onClick={() => void run(`Which market has the lowest ${crop} price in ${s}?`)}
-                          >
-                            {s}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                </div>
+        {meta && !hasResult && (
+          <div className="home-bottom">
+            <section className="coverage" aria-label="Dataset coverage">
+              <div>
+                <strong>{meta.total_records.toLocaleString('en-IN')}</strong>
+                <span>records loaded</span>
               </div>
-
-              {!hasResult && (
-                <section className="coverage" aria-label="Dataset coverage">
-                  <div>
-                    <strong>{meta.total_records.toLocaleString('en-IN')}</strong>
-                    <span>records loaded</span>
-                  </div>
-                  <div>
-                    <strong>{meta.commodities.length}</strong>
-                    <span>commodities</span>
-                  </div>
-                  <div>
-                    <strong>{meta.states.length}</strong>
-                    <span>states covered</span>
-                  </div>
-                  <div>
-                    <strong>{meta.days}</strong>
-                    <span>days of history</span>
-                  </div>
-                </section>
-              )}
-            </div>
-          )}
-        </section>
+              <div>
+                <strong>{meta.commodities.length}</strong>
+                <span>commodities</span>
+              </div>
+              <div>
+                <strong>{meta.states.length}</strong>
+                <span>states covered</span>
+              </div>
+              <div>
+                <strong>{meta.days}</strong>
+                <span>days of history</span>
+              </div>
+            </section>
+          </div>
+        )}
 
         {error && (
           <div className="empty" role="alert">
@@ -800,11 +816,13 @@ export default function App() {
               if (isLatest) {
                 return (
                   <article key={turn.id} className="turn" data-streaming={turn.isStreaming ? 'true' : 'false'}>
-                    <div className="turn-header">
-                      <h2 className="turn-q">{turn.question}</h2>
-                      <div className="turn-header-right">
+                    <div className="turn-actionbar">
+                      <div className="turn-actionbar-meta">
+                        <h2 className="turn-q">{turn.question}</h2>
                         {r && <span className="freshness-meta">{formatRecordMeta(r)}</span>}
-                        {r?.answer && !turn.isStreaming && (
+                      </div>
+                      {r?.answer && !turn.isStreaming && (
+                        <div className="turn-actionbar-actions">
                           <button
                             type="button"
                             className={`quiet-action ${copiedId === turn.id ? 'is-copied' : ''}`}
@@ -814,10 +832,10 @@ export default function App() {
                             {copiedId === turn.id ? <CheckIcon /> : <CopyIcon />}
                             <span>{copiedId === turn.id ? 'Copied' : 'Copy'}</span>
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
-                    {renderBody()}
+                    <div className="turn-sheet">{renderBody()}</div>
                   </article>
                 )
               }
@@ -850,18 +868,18 @@ export default function App() {
             )}
           </section>
         )}
-      </main>
 
-      <footer className="footer">
-        <span>
-          Source: AGMARKNET / data.gov.in
-          {meta?.date_range && <> · {formatDateRange(meta.date_range)}</>}
-        </span>
-        <span>
-          {status?.llm_available ? 'Live AI lookup' : 'Instant rules'} ·{' '}
-          {status?.stt_available ? 'Groq Whisper voice' : 'Browser voice'}
-        </span>
-      </footer>
+        <footer className="footer">
+          <span>
+            Source: AGMARKNET / data.gov.in
+            {meta?.date_range && <> · {formatDateRange(meta.date_range)}</>}
+          </span>
+          <span>
+            {status?.llm_available ? 'Live AI lookup' : 'Instant rules'} ·{' '}
+            {status?.stt_available ? 'Groq Whisper voice' : 'Browser voice'}
+          </span>
+        </footer>
+      </main>
     </>
   )
 }
