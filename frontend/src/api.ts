@@ -193,6 +193,26 @@ export interface Status {
   voice: string
 }
 
+export interface CommoditySnapshot {
+  commodity: string
+  avg_modal: number
+  min_modal: number
+  max_modal: number
+  markets: number
+  lowest_market: string
+  lowest_state: string
+  delta: number
+  pct: number
+  tone: 'up' | 'down' | 'flat'
+}
+
+export interface MarketSnapshot {
+  latest_date: string | null
+  latest_date_label: string
+  days: number
+  commodities: CommoditySnapshot[]
+}
+
 export async function fetchMeta(): Promise<Meta | null> {
   try {
     const r = await fetch('/api/meta')
@@ -205,6 +225,16 @@ export async function fetchMeta(): Promise<Meta | null> {
 export async function fetchStatus(): Promise<Status | null> {
   try {
     const r = await fetch('/api/status')
+    return await r.json()
+  } catch {
+    return null
+  }
+}
+
+export async function fetchSnapshot(): Promise<MarketSnapshot | null> {
+  try {
+    const r = await fetch('/api/snapshot')
+    if (!r.ok) return null
     return await r.json()
   } catch {
     return null

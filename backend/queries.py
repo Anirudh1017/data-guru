@@ -6,6 +6,7 @@ from sql_guard import execute_readonly
 
 MAX_ROWS = 50
 _CATALOG_CACHE: tuple[tuple[int, int], dict] | None = None
+_SNAPSHOT_CACHE: tuple[tuple[int, int], dict] | None = None
 
 
 def get_db_catalog() -> dict:
@@ -39,6 +40,84 @@ def get_db_catalog() -> dict:
             "commodities": [],
             "states": [],
         }
+
+
+def get_market_snapshot() -> dict:
+    """Cached per-commodity live wholesale snapshot (latest average, lowest mandi, 21-day shift)."""
+    global _SNAPSHOT_CACHE
+    sig = db_signature()
+    if _SNAPSHOT_CACHE is not None and _SNAPSHOT_CACHE[0] == sig:
+        return _SNAPSHOT_CACHE[1]
+
+    catalog = get_db_catalog()
+    latest = catalog.get("latest_date")
+    dr = catalog.get("date_range")
+    first_date = dr[0] if dr else latest
+    if not latest:
+        return {"latest_date": None, "latest_date_label": "", "days": 0, "commodities": []}
+
+    items: list[dict] = []
+    try:
+        with get_conn() as conn:
+            first_avgs = {
+                r[0]: float(r[1])
+                for r in conn.execute(
+                    "SELECT commodity, AVG(modal_price) FROM mandi_prices "
+                    "WHERE arrival_date = ? AND modal_price IS NOT NULL GROUP BY commodity",
+                    (first_date,),
+                )
+            }
+            latest_stats = conn.execute(
+                "SELECT commodity, CAST(ROUND(AVG(modal_price)) AS INTEGER) AS avg_modal, "
+                "MIN(modal_price) AS min_modal, MAX(modal_price) AS max_modal, "
+                "COUNT(DISTINCT market) AS markets "
+                "FROM mandi_prices WHERE arrival_date = ? AND modal_price IS NOT NULL "
+                "GROUP BY commodity ORDER BY commodity",
+                (latest,),
+            ).fetchall()
+
+            for row in latest_stats:
+                crop = str(row[0])
+                avg_now = int(row[1])
+                min_now = int(row[2])
+                max_now = int(row[3])
+                markets_cnt = int(row[4])
+
+                low_row = conn.execute(
+                    "SELECT market, state, modal_price FROM mandi_prices "
+                    "WHERE commodity = ? AND arrival_date = ? AND modal_price IS NOT NULL "
+                    "ORDER BY modal_price ASC LIMIT 1",
+                    (crop, latest),
+                ).fetchone()
+
+                prev_avg = first_avgs.get(crop, float(avg_now))
+                diff = int(round(avg_now - prev_avg))
+                pct = round((diff / prev_avg) * 100.0, 1) if prev_avg else 0.0
+                tone = "up" if diff > 0 else ("down" if diff < 0 else "flat")
+
+                items.append({
+                    "commodity": crop,
+                    "avg_modal": avg_now,
+                    "min_modal": min_now,
+                    "max_modal": max_now,
+                    "markets": markets_cnt,
+                    "lowest_market": str(low_row[0]) if low_row else "",
+                    "lowest_state": str(low_row[1]) if low_row else "",
+                    "delta": diff,
+                    "pct": pct,
+                    "tone": tone,
+                })
+    except Exception:
+        items = []
+
+    snap = {
+        "latest_date": latest,
+        "latest_date_label": _fmt_date(latest),
+        "days": int(catalog.get("days") or 0),
+        "commodities": items,
+    }
+    _SNAPSHOT_CACHE = (sig, snap)
+    return snap
 
 
 def _fmt_date(iso: str | None) -> str:

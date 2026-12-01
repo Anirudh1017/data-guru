@@ -4,22 +4,30 @@ import {
   askQuestionStream,
   fetchExamples,
   fetchMeta,
+  fetchSnapshot,
   fetchStatus,
   type AskResult,
+  type CommoditySnapshot,
   type HistoryTurn,
+  type MarketSnapshot,
   type Meta,
   type Status,
 } from './api'
 import ResultsTable from './components/ResultsTable'
 import ChartView from './components/ChartView'
+import LotCalculator, { extractRateOptions } from './components/LotCalculator'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  CalculatorIcon,
   CheckIcon,
   ChevronDownIcon,
+  ClockIcon,
+  CompareIcon,
   CopyIcon,
   MicIcon,
   SearchIcon,
+  ShareIcon,
   StopIcon,
 } from './components/Icons'
 import { useSpeech } from './hooks/useSpeech'
@@ -33,7 +41,28 @@ interface Turn {
   error?: string
 }
 
-type OpenTray = 'crops' | 'states' | null
+type OpenTray = 'crops' | 'states' | 'compare' | 'recent' | null
+
+const RECENT_STORAGE_KEY = 'data_guru_recent_queries_v1'
+
+function loadRecentQueries(): string[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 6) : []
+  } catch {
+    return []
+  }
+}
+
+function saveRecentQueries(list: string[]) {
+  try {
+    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(list.slice(0, 6)))
+  } catch {
+    // Storage unavailable
+  }
+}
 
 let nextId = 1
 
@@ -124,10 +153,17 @@ export default function App() {
   const [error, setError] = useState('')
   const [examples, setExamples] = useState<string[]>([])
   const [meta, setMeta] = useState<Meta | null>(null)
+  const [snapshot, setSnapshot] = useState<MarketSnapshot | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
   const [chartModes, setChartModes] = useState<Record<number, 'bar' | 'line'>>({})
+  const [calcOpen, setCalcOpen] = useState<Record<number, boolean>>({})
   const [copiedId, setCopiedId] = useState<number | null>(null)
+  const [sharedId, setSharedId] = useState<number | null>(null)
   const [openTray, setOpenTray] = useState<OpenTray>(null)
+  const [recentQueries, setRecentQueries] = useState<string[]>(() => loadRecentQueries())
+  const [cmpCrop, setCmpCrop] = useState('Potato')
+  const [cmpStateA, setCmpStateA] = useState('Tamil Nadu')
+  const [cmpStateB, setCmpStateB] = useState('Kerala')
   const started = useRef(false)
   const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -216,6 +252,12 @@ export default function App() {
       const url = new URL(window.location.href)
       url.searchParams.set('q', q)
       window.history.replaceState({}, '', url)
+
+      setRecentQueries((prev) => {
+        const next = [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 6)
+        saveRecentQueries(next)
+        return next
+      })
       requestAnimationFrame(() => {
         if (window.scrollY > 120) {
           threadRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -332,6 +374,7 @@ export default function App() {
   useEffect(() => {
     fetchExamples().then(setExamples)
     fetchMeta().then(setMeta)
+    fetchSnapshot().then(setSnapshot)
     fetchStatus().then(setStatus)
     if (started.current) return
     started.current = true
@@ -368,6 +411,13 @@ export default function App() {
   const hasResult = turns.length > 0
   const latest = turns[0]
   const activeCommodity = String(latest?.result?.parsed?.commodity ?? '')
+  const snapshotByCrop = useMemo(() => {
+    const map: Record<string, CommoditySnapshot> = {}
+    for (const item of snapshot?.commodities ?? []) {
+      map[item.commodity.toLowerCase()] = item
+    }
+    return map
+  }, [snapshot])
   const followUps = useMemo(
     () => (latest?.result && !latest.isStreaming ? suggestionsFor(latest.result, latest.question) : []),
     [latest],
@@ -397,6 +447,34 @@ export default function App() {
     } catch {
       // Clipboard unavailable
     }
+  }
+
+  async function shareTurn(turnId: number, turnQuestion: string) {
+    try {
+      const shareUrl = new URL(window.location.href)
+      shareUrl.searchParams.set('q', turnQuestion)
+      await navigator.clipboard.writeText(shareUrl.toString())
+      setSharedId(turnId)
+      window.setTimeout(() => setSharedId((prev) => (prev === turnId ? null : prev)), 1800)
+    } catch {
+      // Clipboard unavailable
+    }
+  }
+
+  function submitCompare(e: React.FormEvent) {
+    e.preventDefault()
+    if (!cmpCrop || !cmpStateA || !cmpStateB) return
+    if (cmpStateA === cmpStateB) {
+      void run(`What is the ${cmpCrop.toLowerCase()} price in ${cmpStateA}?`)
+      return
+    }
+    void run(`Compare ${cmpCrop.toLowerCase()} prices in ${cmpStateA} and ${cmpStateB}.`)
+  }
+
+  function clearRecent() {
+    setRecentQueries([])
+    saveRecentQueries([])
+    setOpenTray(null)
   }
 
   const engineLabel = status?.llm_available ? 'Live AI · Groq' : 'Instant rules'
@@ -548,19 +626,42 @@ export default function App() {
                       <div id="tray-crops" className="browse-popover browse-popover-crops">
                         <div className="browse-popover-head">
                           <h2>Tracked Vegetables &amp; Crops</h2>
-                          <span>{meta.commodities.length} wholesale commodities</span>
+                          <span>
+                            {snapshot?.latest_date_label
+                              ? `Avg modal · ${snapshot.latest_date_label}`
+                              : `${meta.commodities.length} wholesale commodities`}
+                          </span>
                         </div>
                         <div className="result-dir-pills-crops">
                           {meta.commodities.map((c) => {
                             const isActive = hasResult && activeCommodity.toLowerCase() === c.toLowerCase()
+                            const snapItem = snapshotByCrop[c.toLowerCase()]
+                            const pctSign = snapItem && snapItem.pct > 0 ? '+' : ''
                             return (
                               <button
                                 key={c}
                                 type="button"
-                                className={`scope-pill scope-pill-action ${isActive ? 'scope-pill-active' : ''}`}
+                                className={`scope-pill scope-pill-action scope-pill-crop ${isActive ? 'scope-pill-active' : ''}`}
                                 onClick={() => void run(c)}
+                                title={
+                                  snapItem
+                                    ? `${c}: avg ₹${snapItem.avg_modal.toLocaleString('en-IN')}/qtl · lowest ₹${snapItem.min_modal.toLocaleString('en-IN')} at ${snapItem.lowest_market}`
+                                    : `Check ${c} wholesale prices`
+                                }
                               >
-                                {c}
+                                <span className="crop-pill-top">
+                                  <span className="crop-pill-name">{c}</span>
+                                  {snapItem && (
+                                    <span className={`crop-pill-delta tone-${snapItem.tone}`}>
+                                      {snapItem.pct === 0 ? '0%' : `${pctSign}${snapItem.pct.toFixed(1)}%`}
+                                    </span>
+                                  )}
+                                </span>
+                                {snapItem && (
+                                  <span className="crop-pill-price">
+                                    ₹{snapItem.avg_modal.toLocaleString('en-IN')}/qtl
+                                  </span>
+                                )}
                               </button>
                             )
                           })}
@@ -609,6 +710,107 @@ export default function App() {
                         </div>
                       </div>
                     </div>
+
+                    <div
+                      className={`browse-group ${openTray === 'compare' ? 'is-open' : ''}`}
+                      onMouseEnter={() => openMenu('compare')}
+                      onMouseLeave={scheduleCloseMenu}
+                    >
+                      <button
+                        type="button"
+                        className="browse-trigger"
+                        aria-expanded={openTray === 'compare'}
+                        aria-controls="tray-compare"
+                        onClick={() => openMenu(openTray === 'compare' ? null : 'compare')}
+                      >
+                        <CompareIcon />
+                        <span>Compare</span>
+                        <span className="browse-chevron" aria-hidden="true">
+                          <ChevronDownIcon />
+                        </span>
+                      </button>
+
+                      <div id="tray-compare" className="browse-popover browse-popover-compare">
+                        <div className="browse-popover-head">
+                          <h2>Quick State Comparison</h2>
+                          <span>Side-by-side average ₹/qtl</span>
+                        </div>
+                        <form className="compare-form" onSubmit={submitCompare}>
+                          <label className="compare-field">
+                            <span>Commodity</span>
+                            <select value={cmpCrop} onChange={(e) => setCmpCrop(e.target.value)}>
+                              {meta.commodities.map((c) => (
+                                <option key={c} value={c}>{c}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <div className="compare-pair">
+                            <label className="compare-field">
+                              <span>State A</span>
+                              <select value={cmpStateA} onChange={(e) => setCmpStateA(e.target.value)}>
+                                {meta.states.map((s) => (
+                                  <option key={s} value={s}>{s}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <span className="compare-vs" aria-hidden="true">vs</span>
+                            <label className="compare-field">
+                              <span>State B</span>
+                              <select value={cmpStateB} onChange={(e) => setCmpStateB(e.target.value)}>
+                                {meta.states.map((s) => (
+                                  <option key={s} value={s}>{s}</option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                          <button type="submit" className="compare-submit">
+                            Compare wholesale rates
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+
+                    {recentQueries.length > 0 && (
+                      <div
+                        className={`browse-group ${openTray === 'recent' ? 'is-open' : ''}`}
+                        onMouseEnter={() => openMenu('recent')}
+                        onMouseLeave={scheduleCloseMenu}
+                      >
+                        <button
+                          type="button"
+                          className="browse-trigger"
+                          aria-expanded={openTray === 'recent'}
+                          aria-controls="tray-recent"
+                          onClick={() => openMenu(openTray === 'recent' ? null : 'recent')}
+                        >
+                          <ClockIcon />
+                          <span>Recent</span>
+                          <span className="browse-count">{recentQueries.length}</span>
+                        </button>
+
+                        <div id="tray-recent" className="browse-popover browse-popover-recent">
+                          <div className="browse-popover-head">
+                            <h2>Recent Searches</h2>
+                            <button type="button" className="recent-clear-btn" onClick={clearRecent}>
+                              Clear
+                            </button>
+                          </div>
+                          <div className="recent-list">
+                            {recentQueries.map((rq) => (
+                              <button
+                                key={rq}
+                                type="button"
+                                className="recent-item"
+                                onClick={() => void run(rq)}
+                              >
+                                <span>{rq}</span>
+                                <ArrowRightIcon />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <span className="search-meta-hint">
@@ -743,6 +945,10 @@ export default function App() {
                       </div>
                     )}
 
+                    {calcOpen[turn.id] && r.count > 0 && (
+                      <LotCalculator columns={r.columns} rows={r.rows} />
+                    )}
+
                     {hasChart && r.chart && (
                       <div className="chart-band">
                         <div className="section-bar">
@@ -838,6 +1044,7 @@ export default function App() {
               }
 
               if (isLatest) {
+                const canCalc = Boolean(r && r.count > 0 && extractRateOptions(r.columns, r.rows).length > 0)
                 return (
                   <article key={turn.id} className="turn" data-streaming={turn.isStreaming ? 'true' : 'false'}>
                     <div className="turn-actionbar">
@@ -845,17 +1052,42 @@ export default function App() {
                         <h2 className="turn-q">{turn.question}</h2>
                         {r && <span className="freshness-meta">{formatRecordMeta(r)}</span>}
                       </div>
-                      {r?.answer && !turn.isStreaming && (
+                      {r && !turn.isStreaming && (
                         <div className="turn-actionbar-actions">
+                          {canCalc && (
+                            <button
+                              type="button"
+                              className={`quiet-action ${calcOpen[turn.id] ? 'is-active' : ''}`}
+                              aria-expanded={Boolean(calcOpen[turn.id])}
+                              onClick={() =>
+                                setCalcOpen((prev) => ({ ...prev, [turn.id]: !prev[turn.id] }))
+                              }
+                              title="Estimate wholesale lot value in quintals"
+                            >
+                              <CalculatorIcon />
+                              <span>Calculator</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            className={`quiet-action ${copiedId === turn.id ? 'is-copied' : ''}`}
-                            onClick={() => void copyAnswer(turn.id, r.answer)}
-                            title="Copy summary text"
+                            className={`quiet-action ${sharedId === turn.id ? 'is-copied' : ''}`}
+                            onClick={() => void shareTurn(turn.id, turn.question)}
+                            title="Copy shareable link to this mandi report"
                           >
-                            {copiedId === turn.id ? <CheckIcon /> : <CopyIcon />}
-                            <span>{copiedId === turn.id ? 'Copied' : 'Copy'}</span>
+                            {sharedId === turn.id ? <CheckIcon /> : <ShareIcon />}
+                            <span>{sharedId === turn.id ? 'Link copied' : 'Share'}</span>
                           </button>
+                          {r.answer && (
+                            <button
+                              type="button"
+                              className={`quiet-action ${copiedId === turn.id ? 'is-copied' : ''}`}
+                              onClick={() => void copyAnswer(turn.id, r.answer)}
+                              title="Copy summary text"
+                            >
+                              {copiedId === turn.id ? <CheckIcon /> : <CopyIcon />}
+                              <span>{copiedId === turn.id ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

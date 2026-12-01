@@ -12,7 +12,14 @@ import llm
 import settings
 from db import init_db
 from parser import parse
-from queries import apply_unit_conversion, enrich_result, get_db_catalog, run_generated_sql, run_query
+from queries import (
+    apply_unit_conversion,
+    enrich_result,
+    get_db_catalog,
+    get_market_snapshot,
+    run_generated_sql,
+    run_query,
+)
 from sql_guard import UnsafeSQLError
 
 app = FastAPI(title="DATA GURU", version="v2")
@@ -77,6 +84,11 @@ def examples():
 @app.get("/api/meta")
 def meta():
     return get_db_catalog()
+
+
+@app.get("/api/snapshot")
+def snapshot():
+    return get_market_snapshot()
 
 
 def _should_use_llm(parsed: dict) -> bool:

@@ -85,6 +85,12 @@ finally:
     llm._chat = real_chat
     llm.clear_cache()
 
+print("\n== Market snapshot endpoint ==")
+snap_resp = client.get("/api/snapshot")
+snap = snap_resp.json()
+check("snapshot status 200", snap_resp.status_code == 200, snap_resp.status_code)
+check("snapshot lists all 6 commodities with live averages", len(snap.get("commodities", [])) == 6 and all(c["avg_modal"] > 0 and c["lowest_market"] for c in snap["commodities"]), snap)
+
 print("\n== SSE streaming (rules path) ==")
 real_avail = llm.available
 llm.available = lambda: False

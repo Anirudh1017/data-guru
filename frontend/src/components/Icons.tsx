@@ -77,3 +77,50 @@ export function ChevronDownIcon() {
     </svg>
   )
 }
+
+export function CalculatorIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="2" width="16" height="20" rx="2" />
+      <line x1="8" y1="6" x2="16" y2="6" />
+      <line x1="8" y1="11" x2="8.01" y2="11" />
+      <line x1="12" y1="11" x2="12.01" y2="11" />
+      <line x1="16" y1="11" x2="16.01" y2="11" />
+      <line x1="8" y1="15" x2="8.01" y2="15" />
+      <line x1="12" y1="15" x2="12.01" y2="15" />
+      <line x1="16" y1="15" x2="16.01" y2="15" />
+      <line x1="8" y1="19" x2="12" y2="19" />
+      <line x1="16" y1="19" x2="16.01" y2="19" />
+    </svg>
+  )
+}
+
+export function ShareIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </svg>
+  )
+}
+
+export function CompareIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M16 3h5v5" />
+      <path d="M4 20 21 3" />
+      <path d="M21 16v5h-5" />
+      <path d="M15 15 21 21" />
+      <path d="M4 4 9 9" />
+    </svg>
+  )
+}
+
+export function ClockIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  )
+}
