@@ -26,9 +26,11 @@ import {
   CompareIcon,
   CopyIcon,
   MicIcon,
+  MoonIcon,
   SearchIcon,
   ShareIcon,
   StopIcon,
+  SunIcon,
 } from './components/Icons'
 import { useSpeech } from './hooks/useSpeech'
 
@@ -44,6 +46,19 @@ interface Turn {
 type OpenTray = 'crops' | 'states' | 'compare' | 'recent' | null
 
 const RECENT_STORAGE_KEY = 'data_guru_recent_queries_v1'
+const THEME_STORAGE_KEY = 'data_guru_theme_v1'
+
+type ThemeMode = 'dark' | 'light'
+
+function loadTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
+    if (saved === 'light' || saved === 'dark') return saved
+  } catch {
+    // Storage unavailable
+  }
+  return 'dark'
+}
 
 function loadRecentQueries(): string[] {
   try {
@@ -164,6 +179,7 @@ export default function App() {
   const [cmpCrop, setCmpCrop] = useState('Potato')
   const [cmpStateA, setCmpStateA] = useState('Tamil Nadu')
   const [cmpStateB, setCmpStateB] = useState('Kerala')
+  const [theme, setTheme] = useState<ThemeMode>(() => loadTheme())
   const started = useRef(false)
   const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -372,6 +388,19 @@ export default function App() {
   }, Boolean(status?.stt_available))
 
   useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    const metaTheme = document.querySelector('meta[name="theme-color"]')
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0c0b0a' : '#ece9e2')
+    }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme)
+    } catch {
+      // Storage unavailable
+    }
+  }, [theme])
+
+  useEffect(() => {
     fetchExamples().then(setExamples)
     fetchMeta().then(setMeta)
     fetchSnapshot().then(setSnapshot)
@@ -512,6 +541,15 @@ export default function App() {
               <span className={`dot ${status?.llm_available ? 'dot-live' : ''}`} />
               {engineLabel}
             </span>
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            >
+              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+            </button>
           </div>
         </div>
       </header>
@@ -974,7 +1012,7 @@ export default function App() {
                             </button>
                           </div>
                         </div>
-                        <ChartView type={activeChartType} data={r.chart} />
+                        <ChartView type={activeChartType} data={r.chart} theme={theme} />
                       </div>
                     )}
 

@@ -11,9 +11,9 @@
   top: 0;
   z-index: 40;
   min-height: var(--topbar-h);
-  background: rgba(243, 241, 236, 0.88);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: var(--topbar-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -134,7 +134,32 @@
 }
 .dot-live {
   background: var(--sage);
-  box-shadow: 0 0 0 3px rgba(92, 125, 103, 0.16);
+  box-shadow: 0 0 0 3px var(--sage-soft);
+}
+
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  flex: none;
+  transition: background-color var(--m-in) var(--m-ease), border-color var(--m-in) var(--m-ease), color var(--m-in) var(--m-ease), transform var(--m-press) var(--m-ease);
+}
+.theme-toggle-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+.theme-toggle-btn:active {
+  transform: translateY(1px) scale(0.97);
 }
 
 /* ---------- Main 860px single-column shell (balanced top-to-bottom studio rhythm) ---------- */
@@ -317,11 +342,11 @@
 }
 .mic-active {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-ink);
 }
 .mic-active:hover:not(:disabled) {
   background: var(--accent-deep);
-  color: #ffffff;
+  color: var(--on-ink);
 }
 
 .btn {
@@ -358,13 +383,13 @@
 
 .btn-stop {
   background: var(--accent-soft);
-  border-color: rgba(154, 95, 44, 0.28);
+  border-color: var(--accent-border);
   color: var(--accent-deep);
   box-shadow: none;
 }
 .btn-stop:hover:not(:disabled) {
-  background: #efe2d4;
-  border-color: rgba(154, 95, 44, 0.38);
+  background: var(--accent-soft-hover);
+  border-color: var(--accent-border);
   box-shadow: none;
 }
 
@@ -623,7 +648,7 @@
   line-height: 1;
   padding: 2px 5px;
   border-radius: 999px;
-  background: rgba(20, 19, 18, 0.06);
+  background: var(--soft);
   color: var(--muted);
 }
 .crop-pill-delta.tone-down {
@@ -635,7 +660,7 @@
   color: var(--up);
 }
 .scope-pill-active .crop-pill-delta {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(128, 128, 128, 0.22);
   color: var(--on-ink);
 }
 .crop-pill-price {
@@ -646,7 +671,7 @@
   line-height: 1.1;
 }
 .scope-pill-active .crop-pill-price {
-  color: rgba(247, 245, 240, 0.78);
+  color: var(--on-ink-muted);
 }
 
 /* Quick State Comparison Popover */
@@ -784,16 +809,16 @@
   box-shadow: var(--shadow-sm);
 }
 .voice-error {
-  color: #8f3a1c;
-  background: #fdf4f0;
-  border-color: rgba(158, 81, 40, 0.25);
+  color: var(--error-text);
+  background: var(--error-bg);
+  border-color: var(--error-border);
 }
 .voice-stop-pill {
   border: 0;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-ink);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   padding: 4px 11px;
   border-radius: 999px;
   cursor: pointer;
@@ -827,8 +852,8 @@
 .chip {
   padding: 14px 16px;
   border-radius: var(--radius);
-  border: 1px solid rgba(20, 19, 18, 0.08);
-  background: rgba(255, 255, 255, 0.54);
+  border: 1px solid var(--chip-border);
+  background: var(--chip-bg);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.48;
@@ -1067,7 +1092,7 @@
   gap: 16px;
 }
 .skel {
-  background: linear-gradient(90deg, var(--surface) 25%, #faf8f4 50%, var(--surface) 75%);
+  background: linear-gradient(90deg, var(--skel-a) 25%, var(--skel-b) 50%, var(--skel-a) 75%);
   background-size: 220% 100%;
   animation: shimmer 1.4s ease-in-out infinite;
   border-radius: var(--radius);
@@ -1102,11 +1127,11 @@
 }
 .highlight-cell.tone-down {
   background: var(--down-soft);
-  border-color: rgba(79, 112, 91, 0.24);
+  border-color: rgba(127, 181, 146, 0.28);
 }
 .highlight-cell.tone-up {
   background: var(--up-soft);
-  border-color: rgba(158, 81, 40, 0.24);
+  border-color: rgba(226, 149, 104, 0.28);
 }
 .highlight-label {
   font-size: 11.5px;
@@ -1135,7 +1160,7 @@
 /* Wholesale Unit Policy Banner */
 .unit-banner {
   background: var(--accent-soft);
-  border: 1px solid rgba(154, 95, 44, 0.2);
+  border: 1px solid var(--accent-border);
   border-radius: var(--radius);
   padding: 14px 18px;
   font-size: 13.5px;
@@ -1318,9 +1343,9 @@
   transition: background-color var(--m-in) var(--m-ease), color var(--m-in) var(--m-ease), box-shadow var(--m-in) var(--m-ease);
 }
 .chart-toggle-btn.is-active {
-  background: var(--surface-2);
+  background: var(--seg-thumb);
   color: var(--ink);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--seg-thumb-shadow);
 }
 
 .chart {
@@ -1404,7 +1429,7 @@ th.num-col .th-sort-btn {
 }
 .th-sort-btn:hover {
   color: var(--ink);
-  background: rgba(20, 19, 18, 0.03);
+  background: var(--th-hover-bg);
 }
 .th-sort-btn::after {
   content: '↕';
@@ -1446,7 +1471,7 @@ tbody tr:hover td {
   white-space: nowrap;
 }
 .row-best td {
-  background: rgba(154, 95, 44, 0.045);
+  background: var(--best-row-bg);
 }
 .best-cell {
   display: inline-flex;
@@ -1674,10 +1699,10 @@ tbody tr:hover td {
 .empty {
   margin-top: 18px;
   padding: 14px 18px;
-  border: 1px solid rgba(158, 81, 40, 0.25);
+  border: 1px solid var(--error-border);
   border-radius: var(--radius);
-  color: #8f3a1c;
-  background: #fdf4f0;
+  color: var(--error-text);
+  background: var(--error-bg);
   font-size: 13.5px;
 }
 
@@ -1767,6 +1792,38 @@ tbody tr:hover td {
   }
   .topbar-inner {
     padding: 10px 14px;
+    gap: 8px;
+  }
+  .logo-mini {
+    gap: 8px;
+  }
+  .logo-mark {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+  }
+  .logo-mini strong {
+    font-size: 14.5px;
+  }
+  .topbar-right {
+    gap: 6px;
+  }
+  .home-back-btn {
+    height: 32px;
+    padding: 0 8px;
+  }
+  .home-back-btn span {
+    display: none;
+  }
+  .badge {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11px;
+    gap: 5px;
+  }
+  .theme-toggle-btn {
+    width: 32px;
+    height: 32px;
   }
   .page {
     padding: 24px 14px 20px;
