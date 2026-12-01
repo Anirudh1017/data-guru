@@ -588,7 +588,7 @@ export default function App() {
                   </div>
 
                   <span className="search-meta-hint">
-                    Hover to browse · Wholesale ₹/quintal
+                    Wholesale ₹/quintal
                   </span>
                 </div>
               )}
@@ -627,31 +627,29 @@ export default function App() {
                 ))}
               </div>
             )}
+
+            {meta && !hasResult && (
+              <section className="coverage" aria-label="Dataset coverage">
+                <div>
+                  <strong>{meta.total_records.toLocaleString('en-IN')}</strong>
+                  <span>records loaded</span>
+                </div>
+                <div>
+                  <strong>{meta.commodities.length}</strong>
+                  <span>commodities</span>
+                </div>
+                <div>
+                  <strong>{meta.states.length}</strong>
+                  <span>states covered</span>
+                </div>
+                <div>
+                  <strong>{meta.days}</strong>
+                  <span>days of history</span>
+                </div>
+              </section>
+            )}
           </div>
         </div>
-
-        {meta && !hasResult && (
-          <div className="home-bottom">
-            <section className="coverage" aria-label="Dataset coverage">
-              <div>
-                <strong>{meta.total_records.toLocaleString('en-IN')}</strong>
-                <span>records loaded</span>
-              </div>
-              <div>
-                <strong>{meta.commodities.length}</strong>
-                <span>commodities</span>
-              </div>
-              <div>
-                <strong>{meta.states.length}</strong>
-                <span>states covered</span>
-              </div>
-              <div>
-                <strong>{meta.days}</strong>
-                <span>days of history</span>
-              </div>
-            </section>
-          </div>
-        )}
 
         {error && (
           <div className="empty" role="alert">
