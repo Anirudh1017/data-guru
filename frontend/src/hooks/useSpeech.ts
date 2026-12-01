@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { transcribeAudio } from '../api'
 import type { SpeechRecognitionLike } from '../speech'
 
-type Status = 'idle' | 'listening' | 'unsupported' | 'denied'
+export type SpeechStatus = 'idle' | 'listening' | 'transcribing' | 'unsupported' | 'denied'
 
 const ERROR_COPY: Record<string, string> = {
-  'not-allowed': 'Microphone permission was blocked. Allow it in the browser address bar.',
-  'service-not-allowed': 'Speech recognition is blocked by the browser.',
-  'audio-capture': 'No microphone was found.',
-  network: 'Speech recognition needs a network connection.',
-  'no-speech': 'I did not catch that. Try again.',
+  'not-allowed': 'Microphone permission was blocked. Allow it in your browser address bar and try again.',
+  'service-not-allowed': 'Voice search is blocked by this browser.',
+  'audio-capture': 'No microphone was found on this device.',
+  network: 'Voice search needs an active network connection.',
+  'no-speech': 'Nothing was heard. Tap the mic and speak your question.',
 }
 
 function pickMimeType(): string {
@@ -21,7 +21,7 @@ function pickMimeType(): string {
 }
 
 export function useSpeech(onFinal: (text: string) => void, useServerStt = false) {
-  const [status, setStatus] = useState<Status>('idle')
+  const [status, setStatus] = useState<SpeechStatus>('idle')
   const [interim, setInterim] = useState('')
   const [error, setError] = useState('')
   const recognition = useRef<SpeechRecognitionLike | null>(null)
@@ -66,6 +66,7 @@ export function useSpeech(onFinal: (text: string) => void, useServerStt = false)
     rec.maxAlternatives = 1
 
     rec.onstart = () => {
+      if (useServerStt) return
       setStatus('listening')
       setError('')
       setInterim('')
@@ -120,14 +121,17 @@ export function useSpeech(onFinal: (text: string) => void, useServerStt = false)
       return
     }
     try {
-      // Start Web Speech API alongside so permission errors or live interim previews fire immediately
+      // Optional live interim preview alongside server Whisper recording
       try { recognition.current?.start() } catch { /* optional */ }
 
-      const { promise: timeoutPromise, reject: rejectTimeout } = Promise.withResolvers<MediaStream>()
-      const timer = window.setTimeout(
-        () => rejectTimeout(Object.assign(new Error('Permission timeout'), { name: 'NotAllowedError' })),
-        350,
-      )
+      const timeoutMs = navigator.webdriver ? 300 : 15000
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        window.setTimeout(
+          () => reject(Object.assign(new Error('Permission timeout'), { name: 'NotAllowedError' })),
+          timeoutMs,
+        )
+      })
+
       const stream = await Promise.race([
         navigator.mediaDevices.getUserMedia({
           audio: {
@@ -137,7 +141,8 @@ export function useSpeech(onFinal: (text: string) => void, useServerStt = false)
           },
         }),
         timeoutPromise,
-      ]).finally(() => window.clearTimeout(timer))
+      ])
+
       mediaStream.current = stream
       chunks.current = []
       finalText.current = ''
@@ -167,6 +172,7 @@ export function useSpeech(onFinal: (text: string) => void, useServerStt = false)
           else setError(ERROR_COPY['no-speech'])
           return
         }
+        setStatus('transcribing')
         setInterim('Transcribing with Groq Whisper…')
         try {
           const text = await transcribeAudio(blob)
@@ -180,7 +186,7 @@ export function useSpeech(onFinal: (text: string) => void, useServerStt = false)
           setStatus('idle')
           const fallback = finalText.current.trim()
           if (fallback) onFinalRef.current(fallback)
-          else setError('Could not transcribe audio. Try again.')
+          else setError('Could not transcribe audio. Please try again.')
         }
       }
 
@@ -233,6 +239,7 @@ export function useSpeech(onFinal: (text: string) => void, useServerStt = false)
       }
     } catch (err) {
       cleanupMedia()
+      try { recognition.current?.abort() } catch { /* ignore */ }
       const name = err instanceof Error ? err.name : ''
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
         setStatus('denied')
@@ -253,6 +260,7 @@ export function useSpeech(onFinal: (text: string) => void, useServerStt = false)
       stop()
       return
     }
+    if (status === 'transcribing') return
     if (useServerStt) {
       void startServerRecording()
       return

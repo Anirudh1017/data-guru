@@ -70,8 +70,8 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
 {
   const page = await newPage(1280, 900)
   await page.goto(`${BASE}/?q=${encodeURIComponent('What is the tomato price in kg in Chennai?')}`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.turn', { timeout: 25000 })
-  await new Promise(r => setTimeout(r, 900))
+  await page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 })
+  await new Promise(r => setTimeout(r, 400))
   const kgRes = await page.evaluate(() => ({
     answer: document.querySelector('.answer-text')?.textContent || '',
     unitBanner: document.querySelector('.unit-banner')?.textContent || '',
@@ -90,8 +90,8 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
 {
   const page = await newPage(1280, 900)
   await page.goto(`${BASE}/?q=${encodeURIComponent('compare the top two states and provide me a trend graph of all the top 3 vegetables')}`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.turn', { timeout: 25000 })
-  await new Promise(r => setTimeout(r, 1000))
+  await page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 })
+  await new Promise(r => setTimeout(r, 500))
   const multiRes = await page.evaluate(() => ({
     answer: document.querySelector('.answer-text')?.textContent || '',
     lines: document.querySelectorAll('.recharts-line-curve').length,
@@ -104,8 +104,8 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
 {
   const page = await newPage()
   await page.goto(`${BASE}/?q=Tomato`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.turn', { timeout: 25000 })
-  await new Promise(r => setTimeout(r, 900))
+  await page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 })
+  await new Promise(r => setTimeout(r, 400))
   const validRes = await page.evaluate(() => ({
     rows: document.querySelectorAll('.turn tbody tr').length,
     bars: document.querySelectorAll('.recharts-bar-rectangle').length,
@@ -117,8 +117,8 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
 {
   const page = await newPage()
   await page.goto(`${BASE}/?q=Cloth`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.turn', { timeout: 25000 })
-  await new Promise(r => setTimeout(r, 700))
+  await page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 })
+  await new Promise(r => setTimeout(r, 400))
   const invalidRes = await page.evaluate(() => ({
     rows: document.querySelectorAll('.turn tbody tr').length,
     callout: document.querySelector('.scope-callout-title')?.textContent?.trim() || '',
@@ -131,8 +131,8 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
 {
   const page = await newPage()
   await page.goto(`${BASE}/?q=${encodeURIComponent('@#$%^&*!')}`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.turn', { timeout: 25000 })
-  await new Promise(r => setTimeout(r, 700))
+  await page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 })
+  await new Promise(r => setTimeout(r, 400))
   const junkRes = await page.evaluate(() => ({
     rows: document.querySelectorAll('.turn tbody tr').length,
     callout: document.querySelector('.scope-callout-title')?.textContent?.trim() || '',
@@ -150,21 +150,23 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
   await page.waitForSelector('.search-wrap input')
   await page.type('.search-wrap input', 'Which market has the cheapest onion price?')
   await Promise.all([
-    page.waitForSelector('.turn', { timeout: 20000 }),
+    page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 }),
     page.click('.search-wrap button[type="submit"]'),
   ])
-  await new Promise(r => setTimeout(r, 1000))
+  await new Promise(r => setTimeout(r, 400))
   const s = await page.evaluate(() => ({
     rows: document.querySelectorAll('.turn tbody tr').length,
     bars: document.querySelectorAll('.recharts-bar-rectangle').length,
-    engine: document.querySelector('.turn .meta')?.textContent || '',
+    freshness: document.querySelector('.turn .freshness-meta')?.textContent || '',
+    engine: document.querySelector('.trace-meta')?.textContent || '',
+    highlights: document.querySelectorAll('.highlight-cell').length,
     hasTrace: !!document.querySelector('.trace'),
     followups: document.querySelectorAll('.followups .chip').length,
   }))
   record('typed question: 5 rows', s.rows === 5, s.rows)
   record('typed question: 5 bars', s.bars === 5, s.bars)
-  record('typed question: engine label', /Rule-based|AI-generated/.test(s.engine), s.engine)
-  record('typed question: trace panel', s.hasTrace, s.hasTrace)
+  record('typed question: freshness + highlights', /Updated/.test(s.freshness) && s.highlights >= 2, s)
+  record('typed question: trace panel + engine', s.hasTrace && /AI-assisted|Direct rule/.test(s.engine), s.engine)
   record('typed question: follow-up chips', s.followups === 3, s.followups)
   await page.screenshot({ path: `${OUT}/v2-result.png`, fullPage: true })
   await page.close()
@@ -174,8 +176,8 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
 {
   const page = await newPage()
   await page.goto(`${BASE}/?q=How+have+onion+prices+moved+over+the+last+two+weeks%3F`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.turn', { timeout: 20000 })
-  await new Promise(r => setTimeout(r, 1200))
+  await page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 })
+  await new Promise(r => setTimeout(r, 500))
   const s = await page.evaluate(() => ({
     path: document.querySelectorAll('.recharts-line-curve').length,
     points: document.querySelectorAll('.recharts-line-dot').length,
@@ -195,16 +197,16 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
   await page.goto(BASE, { waitUntil: 'networkidle0' })
   await page.type('.search-wrap input', 'Which market has the cheapest tomato price?')
   await Promise.all([
-    page.waitForSelector('.turn', { timeout: 20000 }),
+    page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 }),
     page.click('.search-wrap button[type="submit"]'),
   ])
-  await new Promise(r => setTimeout(r, 700))
+  await new Promise(r => setTimeout(r, 400))
   await page.type('.search-wrap input', 'And in Kerala?')
   await Promise.all([
-    page.waitForFunction(() => document.querySelectorAll('.turn').length === 2, { timeout: 20000 }),
+    page.waitForFunction(() => document.querySelectorAll('.turn').length === 2 && document.querySelector('.turn[data-streaming="false"]') !== null, { timeout: 25000 }),
     page.click('.search-wrap button[type="submit"]'),
   ])
-  await new Promise(r => setTimeout(r, 900))
+  await new Promise(r => setTimeout(r, 500))
   const s = await page.evaluate(() => {
     const turns = [...document.querySelectorAll('.turn')]
     const newest = turns[0]
@@ -279,10 +281,10 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
   await page.click('.mic') // start recording
   await new Promise(r => setTimeout(r, 200))
   await Promise.all([
-    page.waitForSelector('.turn', { timeout: 25000 }),
+    page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 }),
     page.click('.mic'), // stop recording -> sends WAV to /api/transcribe -> runs query
   ])
-  await new Promise(r => setTimeout(r, 900))
+  await new Promise(r => setTimeout(r, 400))
   const s = await page.evaluate(() => ({
     q: document.querySelector('.turn-q')?.textContent?.trim() || '',
     rows: document.querySelectorAll('.turn tbody tr').length,
@@ -295,8 +297,8 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
 {
   const page = await newPage(390, 844)
   await page.goto(`${BASE}/?q=How+have+onion+prices+moved+over+the+last+two+weeks%3F`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.turn', { timeout: 20000 })
-  await new Promise(r => setTimeout(r, 900))
+  await page.waitForSelector('.turn[data-streaming="false"]', { timeout: 25000 })
+  await new Promise(r => setTimeout(r, 400))
   const m = await page.evaluate(() => ({
     vw: document.documentElement.clientWidth,
     sw: document.documentElement.scrollWidth,

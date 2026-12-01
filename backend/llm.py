@@ -1,4 +1,4 @@
-"""LLM layer: natural language -> safe SQL -> natural language answer.
+"""LLM layer: natural language -> safe SQL -> natural language answer (sync + SSE streaming).
 
 Works with any OpenAI-compatible endpoint (OpenAI, Groq, Together, OpenRouter, Ollama,
 Gemini's compat endpoint). Every function degrades to the rule-based V1 path when no
@@ -6,11 +6,25 @@ provider is configured or the call fails.
 """
 import json
 import re
-from typing import Iterable
+from typing import Iterable, Iterator
 
 import httpx
 
 import settings
+
+_HTTP_CLIENT: httpx.Client | None = None
+
+
+def _get_client() -> httpx.Client:
+    """Reuse pooled HTTPS connections to avoid repeated TLS handshakes."""
+    global _HTTP_CLIENT
+    if _HTTP_CLIENT is None or _HTTP_CLIENT.is_closed:
+        _HTTP_CLIENT = httpx.Client(
+            timeout=httpx.Timeout(settings.LLM_TIMEOUT, connect=10.0),
+            limits=httpx.Limits(max_keepalive_connections=8, max_connections=20),
+        )
+    return _HTTP_CLIENT
+
 
 SCHEMA = """
 Table: mandi_prices (one row = one commodity at one market on one day)
@@ -32,9 +46,10 @@ Rules:
 - Use modal_price for "price" unless min/max is asked for.
 - Commodity, state, district and market values are Title Case (tracked commodities: Tomato, Onion, Potato, Wheat, Rice, Banana). Compare with = or LIKE, case-insensitively using LOWER() when unsure.
 - When the question asks for a current/latest price, a bare commodity name (e.g. "Tomato"), or cheapest/lowest/top N markets (and NOT a trend over time), filter to the latest date with `AND arrival_date = (SELECT MAX(arrival_date) FROM mandi_prices)`.
-- For "cheapest/lowest/top N" or a bare commodity name, use `SELECT market, district, state, modal_price` with `ORDER BY modal_price ASC LIMIT N` (default 5).
+- For "cheapest/lowest/top N" or a bare commodity name, use `SELECT market, district, state, modal_price` with `ORDER BY modal_price ASC LIMIT 5` (or N if specified) so users can compare nearby markets.
+- For a specific market, district, or city price lookup (e.g. "tomato price in Chennai"), select `market, district, state, variety, min_price, modal_price, max_price` so users see the full wholesale price range.
 - If the user asks about a non-agricultural item or an item not in mandi_prices (e.g. "Cloth", "Gold"), still filter by `WHERE LOWER(commodity) = '<item>'` so the query cleanly returns 0 rows. Never return unfiltered rows when the user's subject is unrecognizable.
-- For comparisons across states use `GROUP BY state` with `CAST(ROUND(AVG(modal_price)) AS INTEGER) AS avg_modal`.
+- For comparisons across states use `GROUP BY state` with `CAST(ROUND(AVG(modal_price)) AS INTEGER) AS avg_modal, COUNT(DISTINCT market) AS markets`.
 - For trends or movements over time (including "last two weeks", "over time", "how have prices moved"), NEVER filter `arrival_date` in the WHERE clause; always query all dates in the table with `GROUP BY arrival_date ORDER BY arrival_date ASC LIMIT 60`.
 - Wholesale mandi prices are ALWAYS in rupees per quintal (₹/quintal) only; retail units like kg or gms are never used. Always select raw modal_price in rupees per quintal (plus market, district, state).
 - Always include a LIMIT of 200 or less.
@@ -67,11 +82,14 @@ def available() -> bool:
     return settings.llm_available()
 
 
-def _chat(messages: list[dict], temperature: float = 0.0, max_tokens: int = 500) -> str:
+def _auth_headers() -> dict[str, str]:
     headers = {"Content-Type": "application/json"}
     if settings.LLM_API_KEY:
         headers["Authorization"] = f"Bearer {settings.LLM_API_KEY}"
+    return headers
 
+
+def _chat(messages: list[dict], temperature: float = 0.0, max_tokens: int = 500) -> str:
     payload = {
         "model": settings.LLM_MODEL,
         "messages": messages,
@@ -79,11 +97,46 @@ def _chat(messages: list[dict], temperature: float = 0.0, max_tokens: int = 500)
         "max_tokens": max_tokens,
     }
     url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
-    with httpx.Client(timeout=settings.LLM_TIMEOUT) as client:
-        resp = client.post(url, headers=headers, json=payload)
-        resp.raise_for_status()
-        data = resp.json()
+    resp = _get_client().post(url, headers=_auth_headers(), json=payload)
+    resp.raise_for_status()
+    data = resp.json()
     return data["choices"][0]["message"]["content"]
+
+
+def _chat_stream(
+    messages: list[dict], temperature: float = 0.2, max_tokens: int = 450
+) -> Iterator[str]:
+    """Stream text deltas from an OpenAI-compatible /chat/completions SSE endpoint."""
+    payload = {
+        "model": settings.LLM_MODEL,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": True,
+    }
+    url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
+    with _get_client().stream("POST", url, headers=_auth_headers(), json=payload) as resp:
+        resp.raise_for_status()
+        for raw_line in resp.iter_lines():
+            if not raw_line:
+                continue
+            line = raw_line.strip()
+            if not line.startswith("data:"):
+                continue
+            data_str = line[5:].strip()
+            if not data_str or data_str == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data_str)
+            except json.JSONDecodeError:
+                continue
+            choices = chunk.get("choices") or []
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+            content = delta.get("content")
+            if content:
+                yield str(content)
 
 
 def _extract_json(text: str) -> dict:
@@ -138,6 +191,33 @@ def generate_sql(question: str, history: list[dict] | None = None) -> dict:
     return {"sql": sql, "rationale": str(data.get("rationale", "")).strip()}
 
 
+def _phrase_messages(question: str, columns: list[str], rows: list[list]) -> list[dict]:
+    preview = [columns] + (rows[:25] if len(rows) <= 25 else rows[:10] + rows[-10:])
+    return [
+        {
+            "role": "system",
+            "content": (
+                "You are DATA GURU, a clear and helpful Indian mandi price assistant for farmers, traders, and shoppers. "
+                "Answer in 1-2 short, everyday sentences using ONLY the data given — avoid technical words like 'rows', 'SQL', or 'modal_price'. "
+                "Wholesale mandi prices are ALWAYS in rupees per quintal (₹/quintal) only; "
+                "NEVER convert to or quote per-kg or per-gram prices (only retail stores provide kg or gms). "
+                "If the user asked for kg or gms, state the wholesale price in ₹/quintal only and mention that "
+                "wholesale mandi prices are always displayed in quintals only (only retail stores provide kg or gms). "
+                "For date series, explicitly state whether prices moved up, moved down, or stayed flat from the first date to the last date. "
+                "Round sensibly and use Indian digit grouping (e.g. ₹1,800/quintal). "
+                "Do not invent markets or numbers. Plain text only — no markdown, no bullet points, no asterisks."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Question: {question}\n"
+                f"Data (first row is the header):\n{json.dumps(preview, ensure_ascii=False)}"
+            ),
+        },
+    ]
+
+
 def phrase_answer(
     question: str,
     columns: list[str],
@@ -148,34 +228,38 @@ def phrase_answer(
     if not settings.LLM_SUMMARY or not rows:
         return fallback
 
-    preview = [columns] + (rows[:10] if len(rows) <= 10 else rows[:5] + rows[-5:])
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                "You are DATA GURU. Answer in 1-2 short sentences using ONLY the rows given. "
-                "Wholesale mandi prices are ALWAYS displayed in rupees per quintal (₹/quintal) only; "
-                "NEVER convert to or quote per-kg or per-gram prices (only retail stores provide kg or gms). "
-                "If the user asked for kg or gms, state the wholesale price in ₹/quintal only and mention that "
-                "wholesale mandi prices are always displayed in quintals only (only retail stores provide kg or gms). "
-                "For date series, explicitly state whether prices moved up, moved down, or stayed flat from the first date to the last date. "
-                "Round sensibly and use Indian digit grouping (e.g. 1,800). "
-                "Do not invent rows, markets or numbers. No markdown."
-            ),
-        },
-        {
-            "role": "user",
-            "content": (
-                f"Question: {question}\n"
-                f"Result rows (first row is the header):\n{json.dumps(preview, ensure_ascii=False)}"
-            ),
-        },
-    ]
     try:
-        text = _chat(messages, temperature=0.2, max_tokens=600).strip()
+        text = _chat(_phrase_messages(question, columns, rows), temperature=0.2, max_tokens=450).strip()
         return text or fallback
     except Exception:
         return fallback
+
+
+def stream_phrase_answer(
+    question: str,
+    columns: list[str],
+    rows: list[list],
+    fallback: str,
+) -> Iterator[str]:
+    """Stream plain-English summary chunks from the LLM. Falls back cleanly on error."""
+    if not settings.LLM_SUMMARY or not rows:
+        if fallback:
+            yield fallback
+        return
+
+    emitted = False
+    try:
+        for chunk in _chat_stream(_phrase_messages(question, columns, rows), temperature=0.2, max_tokens=450):
+            if chunk:
+                emitted = True
+                yield chunk
+    except Exception:
+        if not emitted and fallback:
+            yield fallback
+        return
+
+    if not emitted and fallback:
+        yield fallback
 
 
 STT_PROMPT = (
@@ -205,8 +289,7 @@ def transcribe_audio(
         "prompt": STT_PROMPT,
     }
     files = {"file": (filename or "speech.webm", audio_bytes, content_type or "audio/webm")}
-    with httpx.Client(timeout=settings.LLM_TIMEOUT) as client:
-        resp = client.post(url, headers=headers, data=data, files=files)
-        resp.raise_for_status()
-        payload = resp.json()
+    resp = _get_client().post(url, headers=headers, data=data, files=files)
+    resp.raise_for_status()
+    payload = resp.json()
     return str(payload.get("text", "")).strip()

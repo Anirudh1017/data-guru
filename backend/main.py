@@ -1,19 +1,28 @@
+import json
+from typing import Iterator
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 import llm
 import settings
 from db import get_conn, init_db
 from parser import parse
-from queries import apply_unit_conversion, run_generated_sql, run_query
+from queries import apply_unit_conversion, enrich_result, run_generated_sql, run_query
 from sql_guard import UnsafeSQLError
 
 app = FastAPI(title="DATA GURU", version="v2")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -76,8 +85,8 @@ def meta():
     }
 
 
-def _llm_answer(req: AskRequest, history: list[dict], parsed: dict) -> dict | None:
-    """Try the LLM path. Returns None so the caller can fall back to rules."""
+def _llm_query(req: AskRequest, history: list[dict], parsed: dict) -> dict | None:
+    """Run LLM SQL generation + read-only SQLite execution (before prose phrasing)."""
     if not llm.available() or parsed.get("is_junk"):
         return None
     # For multi-commodity trend/compare queries without a specific named commodity,
@@ -110,6 +119,14 @@ def _llm_answer(req: AskRequest, history: list[dict], parsed: dict) -> dict | No
     result["engine"] = "llm"
     result["rationale"] = generated.get("rationale", "")
     result["parsed"] = parsed
+    return result
+
+
+def _llm_answer(req: AskRequest, history: list[dict], parsed: dict) -> dict | None:
+    """Try the full synchronous LLM path. Returns None so caller can fall back to rules."""
+    result = _llm_query(req, history, parsed)
+    if result is None:
+        return None
     if result["count"] and result["columns"]:
         result["answer"] = llm.phrase_answer(
             req.question, result["columns"], result["rows"], result["answer"]
@@ -129,8 +146,73 @@ def ask(req: AskRequest):
         result["parsed"] = parsed
         result["engine"] = "rules"
     result = apply_unit_conversion(result, parsed)
+    result = enrich_result(result)
     result["question"] = req.question
     return result
+
+
+def _sse(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/ask/stream")
+def ask_stream(req: AskRequest):
+    """Stream structured mandi data immediately, then stream the AI summary token-by-token."""
+    history = [t.model_dump() for t in req.history]
+
+    def generate() -> Iterator[str]:
+        try:
+            yield _sse("status", {"stage": "understanding", "message": "Understanding your question…"})
+            parsed = parse(req.question, history)
+
+            use_llm_summary = False
+            result: dict | None = None
+            if llm.available() and not parsed.get("is_junk"):
+                yield _sse("status", {"stage": "querying", "message": "Checking latest mandi rates…"})
+                result = _llm_query(req, history, parsed)
+                if result is not None:
+                    use_llm_summary = bool(result["count"] and result["columns"])
+
+            if result is None:
+                result = run_query(parsed)
+                result["parsed"] = parsed
+                result["engine"] = "rules"
+
+            result = apply_unit_conversion(result, parsed)
+            result = enrich_result(result)
+            result["question"] = req.question
+
+            fallback_answer = str(result.get("answer") or "")
+            data_payload = {
+                **result,
+                "answer": "" if use_llm_summary else fallback_answer,
+                "streaming": use_llm_summary,
+            }
+            yield _sse("data", data_payload)
+
+            if use_llm_summary:
+                parts: list[str] = []
+                for chunk in llm.stream_phrase_answer(
+                    req.question, result["columns"], result["rows"], fallback_answer
+                ):
+                    parts.append(chunk)
+                    yield _sse("delta", {"text": chunk})
+                final_answer = "".join(parts).strip() or fallback_answer
+                yield _sse("done", {"answer": final_answer})
+            else:
+                yield _sse("done", {"answer": fallback_answer})
+        except Exception as exc:
+            yield _sse("error", {"message": f"Something went wrong while fetching mandi rates: {exc}"})
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/api/transcribe")

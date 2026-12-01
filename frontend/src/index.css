@@ -1,34 +1,105 @@
 :root {
-  --ink: #111418;
-  --muted: #5f6368;
-  --paper: #ffffff;
-  --bg: #fafaf8;
-  --accent: #b7791f;
-  --accent-deep: #8c5a12;
-  --line: #e8e6e1;
-  --soft: #f4f2ec;
-  --radius: 14px;
+  --bg: #f6f3ec;
+  --surface: #ffffff;
+  --surface-soft: #efeae0;
+  --surface-tint: #f9f7f2;
+  --ink: #17231d;
+  --muted: #526158;
+  --brand: #184e3b;
+  --brand-deep: #113a2c;
+  --brand-soft: #e6f0ec;
+  --accent: #b85d19;
+  --accent-deep: #8f440e;
+  --accent-soft: #fbf0e6;
+  --up: #b84a19;
+  --up-soft: #fdf0ea;
+  --down: #186a46;
+  --down-soft: #e6f3ec;
+  --line: #e2dbcd;
+  --line-strong: #cfc6b4;
+  --shadow-sm: 0 2px 8px rgba(23, 35, 29, 0.045);
+  --shadow-md: 0 8px 28px rgba(23, 35, 29, 0.075);
+  --shadow-focus: 0 0 0 3px rgba(24, 78, 59, 0.14), 0 8px 26px rgba(23, 35, 29, 0.08);
+  --radius: 16px;
+  --radius-sm: 11px;
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  color-scheme: light;
+}
 
 ::selection {
-  background: rgba(183, 121, 31, 0.18);
+  background: rgba(24, 78, 59, 0.16);
   color: var(--ink);
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 
 body {
   margin: 0;
-  background: var(--bg);
+  background:
+    radial-gradient(1200px 540px at 50% -120px, rgba(24, 78, 59, 0.045), transparent 70%),
+    var(--bg);
   color: var(--ink);
-  font-family: Inter, system-ui, sans-serif;
-  font-size: 16px;
+  font-family: var(--font-sans);
+  font-size: 15.5px;
+  line-height: 1.5;
+  caret-color: var(--brand);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-#root { min-height: 100vh; display: flex; flex-direction: column; }
+button,
+input {
+  font-family: inherit;
+}
+
+#root {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Subtle themed scrollbars */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+  border: 2px solid var(--bg);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  background: var(--brand);
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  z-index: 50;
+}
+.skip-link:focus {
+  left: 12px;
+}

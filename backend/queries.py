@@ -12,9 +12,235 @@ def _fmt_date(iso: str | None) -> str:
     if not iso:
         return ""
     try:
-        return f"{date.fromisoformat(iso).day} {date.fromisoformat(iso).strftime('%b %Y')}"
+        d = date.fromisoformat(iso)
+        return f"{d.day} {d.strftime('%b %Y')}"
     except ValueError:
         return iso
+
+
+def _fmt_rupees(value: float | int) -> str:
+    """Indian digit grouping for whole-rupee wholesale rates, e.g. 123456 -> ₹1,23,456."""
+    n = int(round(float(value)))
+    sign = "-" if n < 0 else ""
+    s = str(abs(n))
+    if len(s) <= 3:
+        return f"{sign}₹{s}"
+    last3 = s[-3:]
+    rest = s[:-3]
+    groups = []
+    while len(rest) > 2:
+        groups.append(rest[-2:])
+        rest = rest[:-2]
+    if rest:
+        groups.append(rest)
+    groups.reverse()
+    return f"{sign}₹{','.join(groups)},{last3}"
+
+
+_COLUMN_LABELS: dict[str, str] = {
+    "market": "Market",
+    "district": "District",
+    "state": "State",
+    "commodity": "Commodity",
+    "variety": "Variety",
+    "arrival_date": "Date",
+    "date": "Date",
+    "modal_price": "Modal Price (₹/quintal)",
+    "min_price": "Min Price (₹/quintal)",
+    "max_price": "Max Price (₹/quintal)",
+    "avg_modal": "Avg Modal Price (₹/quintal)",
+    "avg_price": "Avg Price (₹/quintal)",
+    "avg_min": "Avg Min Price (₹/quintal)",
+    "avg_max": "Avg Max Price (₹/quintal)",
+    "price": "Price (₹/quintal)",
+    "markets": "Markets",
+    "market_count": "Markets",
+    "records": "Records",
+    "count": "Records",
+}
+
+
+def _humanize_column(col: str) -> str:
+    raw = str(col or "").strip()
+    if not raw:
+        return raw
+    if "₹" in raw or "(" in raw:
+        return raw
+    key = raw.lower().replace(" ", "_")
+    if key in _COLUMN_LABELS:
+        return _COLUMN_LABELS[key]
+    if "price" in key or "modal" in key:
+        label = raw.replace("_", " ").title()
+        return f"{label} (₹/quintal)"
+    return raw.replace("_", " ").title()
+
+
+def _build_highlights(
+    intent: str,
+    columns: list[str],
+    rows: list[list],
+    source_date: str | None = None,
+) -> list[dict]:
+    """Compute 1-3 crisp, human-readable takeaway metrics grounded strictly in rows."""
+    if not columns or not rows:
+        return []
+    lowered = [c.lower() for c in columns]
+
+    date_idx = next((i for i, c in enumerate(lowered) if "date" in c), None)
+    modal_idx = next(
+        (i for i, c in enumerate(lowered) if any(k in c for k in ("avg modal", "modal", "avg price", "price"))),
+        None,
+    )
+    min_idx = next((i for i, c in enumerate(lowered) if "min" in c and "modal" not in c), None)
+    max_idx = next((i for i, c in enumerate(lowered) if "max" in c and "modal" not in c), None)
+    label_idx = next(
+        (i for i, c in enumerate(lowered) if any(k in c for k in ("market", "state", "commodity", "district"))),
+        None,
+    )
+    state_idx = next((i for i, c in enumerate(lowered) if c == "state"), None)
+
+    # Trend series (date-ordered rows)
+    if date_idx is not None and len(rows) >= 2:
+        # Pick primary numeric column (either modal_idx or first non-date numeric column)
+        val_idx = modal_idx
+        if val_idx is None:
+            val_idx = next(
+                (
+                    i
+                    for i, c in enumerate(lowered)
+                    if i != date_idx
+                    and "record" not in c
+                    and "count" not in c
+                    and isinstance(rows[0][i], (int, float))
+                ),
+                None,
+            )
+        if val_idx is not None:
+            series = [
+                (str(r[date_idx]), float(r[val_idx]))
+                for r in rows
+                if r[date_idx] is not None and isinstance(r[val_idx], (int, float)) and float(r[val_idx]) > 0
+            ]
+            if len(series) >= 2:
+                first_d, first_v = series[0]
+                last_d, last_v = series[-1]
+                diff = last_v - first_v
+                pct = (diff / first_v * 100.0) if first_v else 0.0
+                tone = "up" if diff > 0.5 else ("down" if diff < -0.5 else "flat")
+                sign = "+" if diff > 0.5 else ""
+                delta_str = (
+                    f"{sign}{_fmt_rupees(diff)} ({sign}{pct:.1f}%)"
+                    if abs(diff) >= 1
+                    else "No change (0%)"
+                )
+                series_label = columns[val_idx].replace("(₹/quintal)", "").strip()
+                prefix = f"{series_label} · " if len(columns) >= 3 and "avg" not in series_label.lower() else ""
+                return [
+                    {
+                        "label": f"{prefix}Latest rate",
+                        "value": f"{_fmt_rupees(last_v)}/qtl",
+                        "detail": _fmt_date(last_d),
+                        "tone": "primary",
+                    },
+                    {
+                        "label": "Starting rate",
+                        "value": f"{_fmt_rupees(first_v)}/qtl",
+                        "detail": _fmt_date(first_d),
+                        "tone": "neutral",
+                    },
+                    {
+                        "label": f"{len(series)}-day shift",
+                        "value": delta_str,
+                        "detail": "Prices rose" if tone == "up" else ("Prices eased" if tone == "down" else "Held steady"),
+                        "tone": tone,
+                    },
+                ]
+
+    # Single-row lookup with Min / Modal / Max
+    if len(rows) == 1 and modal_idx is not None and isinstance(rows[0][modal_idx], (int, float)):
+        r0 = rows[0]
+        place = str(r0[label_idx]) if label_idx is not None and r0[label_idx] else ""
+        if state_idx is not None and label_idx != state_idx and r0[state_idx]:
+            place = f"{place}, {r0[state_idx]}" if place else str(r0[state_idx])
+        out = [
+            {
+                "label": "Modal rate",
+                "value": f"{_fmt_rupees(r0[modal_idx])}/qtl",
+                "detail": place or _fmt_date(source_date),
+                "tone": "primary",
+            }
+        ]
+        if min_idx is not None and isinstance(r0[min_idx], (int, float)):
+            out.append({
+                "label": "Day low",
+                "value": f"{_fmt_rupees(r0[min_idx])}/qtl",
+                "detail": "Minimum reported",
+                "tone": "down",
+            })
+        if max_idx is not None and isinstance(r0[max_idx], (int, float)):
+            out.append({
+                "label": "Day high",
+                "value": f"{_fmt_rupees(r0[max_idx])}/qtl",
+                "detail": "Maximum reported",
+                "tone": "neutral",
+            })
+        return out
+
+    # Multi-row market / state / commodity list
+    if modal_idx is not None and len(rows) >= 2:
+        priced = [
+            (r, float(r[modal_idx]))
+            for r in rows
+            if r[modal_idx] is not None and isinstance(r[modal_idx], (int, float))
+        ]
+        if len(priced) >= 2:
+            low_row, low_val = min(priced, key=lambda x: x[1])
+            high_row, high_val = max(priced, key=lambda x: x[1])
+            avg_val = sum(v for _, v in priced) / len(priced)
+
+            def _place(r: list) -> str:
+                base = str(r[label_idx]) if label_idx is not None and r[label_idx] else ""
+                if state_idx is not None and label_idx != state_idx and r[state_idx] and str(r[state_idx]) != base:
+                    return f"{base}, {r[state_idx]}" if base else str(r[state_idx])
+                return base
+
+            return [
+                {
+                    "label": "Lowest rate",
+                    "value": f"{_fmt_rupees(low_val)}/qtl",
+                    "detail": _place(low_row) or f"Across {len(priced)} entries",
+                    "tone": "primary",
+                },
+                {
+                    "label": "Average rate",
+                    "value": f"{_fmt_rupees(avg_val)}/qtl",
+                    "detail": f"Across {len(priced)} {'states' if intent == 'compare' else 'listings'}",
+                    "tone": "neutral",
+                },
+                {
+                    "label": "Highest rate",
+                    "value": f"{_fmt_rupees(high_val)}/qtl",
+                    "detail": _place(high_row),
+                    "tone": "neutral",
+                },
+            ]
+    return []
+
+
+def enrich_result(result: dict) -> dict:
+    """Attach human-readable date label, takeaway highlights, and prune single-point charts."""
+    result["source_date_label"] = _fmt_date(result.get("source_date"))
+    result["highlights"] = _build_highlights(
+        str(result.get("intent") or ""),
+        result.get("columns") or [],
+        result.get("rows") or [],
+        result.get("source_date"),
+    )
+    chart = result.get("chart") or []
+    if len(chart) < 2:
+        result["chart"] = []
+        result["chart_type"] = None
+    return result
 
 
 def _commodity_list(conn) -> list[str]:
@@ -511,10 +737,11 @@ def run_generated_sql(sql: str, parsed: dict | None = None) -> dict:
                 chart_data = fallback_res["chart"]
         except Exception:
             pass
+    display_columns = [_humanize_column(c) for c in columns] if count else []
     out: dict = {
         "intent": "llm_sql" if count else ("out_of_scope" if (parsed or {}).get("unknown_subject") else "llm_sql"),
         "answer": answer,
-        "columns": columns if count else [],
+        "columns": display_columns,
         "rows": rows,
         "count": count,
         "source_date": latest,

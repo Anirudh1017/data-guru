@@ -1,46 +1,117 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import {
-  askQuestion, fetchExamples, fetchMeta, fetchStatus,
-  type AskResult, type HistoryTurn, type Meta, type Status,
+  askQuestionStream,
+  fetchExamples,
+  fetchMeta,
+  fetchStatus,
+  type AskResult,
+  type HistoryTurn,
+  type Meta,
+  type Status,
 } from './api'
 import ResultsTable from './components/ResultsTable'
 import ChartView from './components/ChartView'
-import { MicIcon } from './components/MicIcon'
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  CopyIcon,
+  MicIcon,
+  SearchIcon,
+  StopIcon,
+} from './components/Icons'
 import { useSpeech } from './hooks/useSpeech'
 
 interface Turn {
   id: number
   question: string
-  result: AskResult
+  result: AskResult | null
+  statusMessage?: string
+  isStreaming: boolean
+  error?: string
 }
 
 let nextId = 1
 
-function suggestionsFor(result: AskResult): string[] {
-  const parsed = result.parsed ?? {}
+function formatDateRange(range: [string, string] | null | undefined): string {
+  if (!range) return ''
+  const fmt = (iso: string) => {
+    const d = new Date(`${iso}T00:00:00`)
+    if (Number.isNaN(d.getTime())) return iso
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+  }
+  return `${fmt(range[0])} – ${fmt(range[1])}`
+}
+
+function isDateSeriesResult(result: AskResult): boolean {
+  return (
+    result.intent === 'trend' ||
+    result.columns.some((c) => c.toLowerCase().includes('date'))
+  )
+}
+
+function formatRecordMeta(result: AskResult): string {
+  const parts: string[] = []
+  if (result.source_date_label || result.source_date) {
+    parts.push(`Updated ${result.source_date_label || result.source_date}`)
+  }
+  if (result.count > 0) {
+    const firstCol = (result.columns[0] || '').toLowerCase()
+    let unit: string
+    if (isDateSeriesResult(result)) {
+      unit = result.count === 1 ? 'day' : 'days'
+    } else if (result.intent === 'compare' || firstCol === 'state') {
+      unit = result.count === 1 ? 'state' : 'states'
+    } else if (firstCol === 'commodity') {
+      unit = result.count === 1 ? 'commodity' : 'commodities'
+    } else {
+      unit = result.count === 1 ? 'market' : 'markets'
+    }
+    parts.push(`${result.count} ${unit}`)
+  }
+  return parts.join(' · ')
+}
+
+function suggestionsFor(result: AskResult | null, currentQuestion: string): string[] {
+  const normCurrent = currentQuestion.trim().toLowerCase()
+  const parsed = result?.parsed ?? {}
   const commodity = String(parsed.commodity ?? '').toLowerCase()
+  const states = Array.isArray(parsed.states) ? (parsed.states as string[]) : []
+  const primaryState = states[0]
+
+  const candidates: string[] = []
   if (!commodity) {
-    return [
+    candidates.push(
       'What is the tomato price in Chennai?',
       'Which market has the cheapest onion price?',
-      'Compare the prices of potatoes in Tamil Nadu and Kerala.',
-    ]
+      'Compare potato prices in Tamil Nadu and Kerala.',
+      'How have onion prices moved over the last two weeks?',
+    )
+  } else {
+    if (result?.intent !== 'trend') {
+      candidates.push(
+        primaryState
+          ? `How have ${commodity} prices moved in ${primaryState}?`
+          : `How have ${commodity} prices moved over the last two weeks?`,
+      )
+    }
+    if (result?.intent !== 'compare') {
+      candidates.push(
+        primaryState && primaryState !== 'Tamil Nadu'
+          ? `Compare ${commodity} prices in ${primaryState} and Tamil Nadu.`
+          : `Compare ${commodity} prices in Tamil Nadu and Kerala.`,
+      )
+    }
+    if (result?.intent !== 'cheapest') {
+      candidates.push(`Which market has the cheapest ${commodity} price?`)
+    }
+    candidates.push(`What is the ${commodity} price in Chennai?`)
   }
 
-  const out: string[] = []
-  if (result.intent === 'cheapest' || result.intent === 'price' || result.intent === 'llm_sql' || result.intent === 'search') {
-    out.push(`What is the ${commodity} price in Chennai?`)
-    out.push(`Compare ${commodity} prices in Tamil Nadu and Kerala.`)
-    out.push(`How have ${commodity} prices moved over the last two weeks?`)
-  } else if (result.intent === 'compare') {
-    out.push(`Which market has the cheapest ${commodity} price?`)
-    out.push(`How have ${commodity} prices moved over the last two weeks?`)
-  } else if (result.intent === 'trend') {
-    out.push(`Compare ${commodity} prices in Tamil Nadu and Kerala.`)
-    out.push(`Which market has the cheapest ${commodity} price?`)
-  }
-  return out.slice(0, 3)
+  return candidates
+    .filter((q) => q.trim().toLowerCase() !== normCurrent)
+    .slice(0, 3)
 }
 
 export default function App() {
@@ -52,36 +123,157 @@ export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
   const [chartModes, setChartModes] = useState<Record<number, 'bar' | 'line'>>({})
+  const [copiedId, setCopiedId] = useState<number | null>(null)
   const started = useRef(false)
   const threadRef = useRef<HTMLDivElement>(null)
-  const run = useCallback(async (text: string) => {
-    const q = text.trim()
-    if (!q || loading) return
+  const inputRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
-    const history: HistoryTurn[] = turns
-      .slice(-6)
-      .map((t) => ({ question: t.question, parsed: t.result.parsed ?? null }))
+  const stopActive = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort()
+      abortRef.current = null
+    }
+    setLoading(false)
+    setTurns((prev) =>
+      prev.map((t) =>
+        t.isStreaming
+          ? {
+              ...t,
+              isStreaming: false,
+              statusMessage: undefined,
+              result: t.result ? { ...t.result, streaming: false } : t.result,
+            }
+          : t,
+      ),
+    )
+  }, [])
 
-    setQuestion(q)
-    setLoading(true)
-    setError('')
+  const run = useCallback(
+    async (text: string) => {
+      const q = text.trim()
+      if (!q) return
 
-    try {
-      const result = await askQuestion(q, history)
-      setTurns((prev) => [{ id: nextId++, question: q, result }, ...prev])
+      // Cancel any previous in-flight stream cleanly before launching the new one
+      if (abortRef.current) {
+        abortRef.current.abort()
+        abortRef.current = null
+      }
+
+      // Send oldest-first history so parser follow-up resolution walks backwards accurately
+      const history: HistoryTurn[] = turns
+        .filter((t) => t.result !== null)
+        .slice(0, 6)
+        .reverse()
+        .map((t) => ({ question: t.question, parsed: t.result?.parsed ?? null }))
+
+      const turnId = nextId++
+      const controller = new AbortController()
+      abortRef.current = controller
+
       setQuestion('')
+      setLoading(true)
+      setError('')
+      setTurns((prev) => [
+        {
+          id: turnId,
+          question: q,
+          result: null,
+          statusMessage: 'Understanding your question…',
+          isStreaming: true,
+        },
+        ...prev.map((t) => (t.isStreaming ? { ...t, isStreaming: false } : t)),
+      ])
+
       const url = new URL(window.location.href)
       url.searchParams.set('q', q)
       window.history.replaceState({}, '', url)
-      requestAnimationFrame(() => threadRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
-    } catch {
-      setError('Could not reach the backend. Start it with: cd backend && python -m uvicorn main:app --port 8000 --reload')
-    } finally {
-      setLoading(false)
-    }
-  }, [loading, turns])
+      requestAnimationFrame(() =>
+        threadRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+      )
 
-  const speech = useSpeech((text) => { void run(text) }, Boolean(status?.stt_available))
+      try {
+        await askQuestionStream(
+          q,
+          history,
+          {
+            onStatus: (_stage, message) => {
+              setTurns((prev) =>
+                prev.map((t) => (t.id === turnId ? { ...t, statusMessage: message } : t)),
+              )
+            },
+            onData: (partial) => {
+              setTurns((prev) =>
+                prev.map((t) =>
+                  t.id === turnId
+                    ? {
+                        ...t,
+                        result: partial,
+                        statusMessage: partial.streaming ? 'Writing summary…' : undefined,
+                      }
+                    : t,
+                ),
+              )
+            },
+            onDelta: (chunk) => {
+              setTurns((prev) =>
+                prev.map((t) =>
+                  t.id === turnId && t.result
+                    ? {
+                        ...t,
+                        statusMessage: undefined,
+                        result: {
+                          ...t.result,
+                          answer: (t.result.answer || '') + chunk,
+                          streaming: true,
+                        },
+                      }
+                    : t,
+                ),
+              )
+            },
+            onDone: (finalAnswer) => {
+              setTurns((prev) =>
+                prev.map((t) =>
+                  t.id === turnId
+                    ? {
+                        ...t,
+                        isStreaming: false,
+                        statusMessage: undefined,
+                        result: t.result
+                          ? { ...t.result, answer: finalAnswer || t.result.answer, streaming: false }
+                          : t.result,
+                      }
+                    : t,
+                ),
+              )
+            },
+          },
+          controller.signal,
+        )
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return
+        }
+        setTurns((prev) =>
+          prev.filter((t) => !(t.id === turnId && t.result === null)),
+        )
+        setError(
+          'Could not reach the backend server. Start it with: cd backend && python -m uvicorn main:app --port 8000 --reload',
+        )
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null
+        }
+        setLoading(false)
+      }
+    },
+    [turns],
+  )
+
+  const speech = useSpeech((text) => {
+    void run(text)
+  }, Boolean(status?.stt_available))
 
   useEffect(() => {
     fetchExamples().then(setExamples)
@@ -94,15 +286,33 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Quick `/` keyboard shortcut to focus search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === '/' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
+        e.preventDefault()
+        inputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const hasResult = turns.length > 0
   const latest = turns[0]
-  const followUps = useMemo(() => (latest ? suggestionsFor(latest.result) : []), [latest])
+  const activeCommodity = String(latest?.result?.parsed?.commodity ?? '')
+  const followUps = useMemo(
+    () => (latest?.result && !latest.isStreaming ? suggestionsFor(latest.result, latest.question) : []),
+    [latest],
+  )
 
   function reset() {
+    stopActive()
     window.history.replaceState({}, '', '/')
     setTurns([])
     setQuestion('')
     setError('')
+    requestAnimationFrame(() => inputRef.current?.focus())
   }
 
   function toggleMic() {
@@ -111,27 +321,53 @@ export default function App() {
     else speech.start()
   }
 
-  const engineLabel = status?.llm_available
-    ? `AI · ${status.llm_model ?? 'LLM'}`
-    : 'Rules engine'
+  async function copyAnswer(turnId: number, text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedId(turnId)
+      window.setTimeout(() => setCopiedId((prev) => (prev === turnId ? null : prev)), 1800)
+    } catch {
+      // Clipboard unavailable
+    }
+  }
+
+  const engineLabel = status?.llm_available ? 'Live AI · Groq' : 'Instant rules'
   const engineTitle = status?.llm_available
-    ? 'Questions are translated to SQL by an LLM, then validated against a read-only guard.'
-    : 'Questions are parsed by a deterministic rule engine. Add an LLM key to enable AI SQL.'
+    ? `Powered by Groq (${status.llm_model ?? 'LLM'}) with read-only database guard and ${status.stt_available ? `Groq ${status.stt_model ?? 'Whisper'} voice` : 'browser voice'}.`
+    : 'Running locally with instant rule-based mandi lookup.'
+
+  const isVoiceBusy = speech.status === 'listening' || speech.status === 'transcribing'
 
   return (
     <>
+      <a className="skip-link" href="#mandi-search">Skip to search</a>
+
       <main className={`page ${hasResult ? 'page-result' : 'page-home'}`}>
-        <div className="topbar">
-          <a className="logo-mini" href="/" onClick={(e) => { e.preventDefault(); reset() }}>
+        <header className="topbar">
+          <a
+            className="logo-mini"
+            href="/"
+            onClick={(e) => {
+              e.preventDefault()
+              reset()
+            }}
+          >
+            <span className="logo-mark" aria-hidden="true">D</span>
             <strong>DATA GURU</strong>
           </a>
           <div className="topbar-right">
+            {hasResult && (
+              <button type="button" className="home-back-btn" onClick={reset}>
+                <ArrowLeftIcon />
+                <span>Home</span>
+              </button>
+            )}
             <span className="badge" title={engineTitle}>
               <span className={`dot ${status?.llm_available ? 'dot-live' : ''}`} />
               {engineLabel}
             </span>
           </div>
-        </div>
+        </header>
 
         <section className={`hero ${hasResult ? 'hero-compact' : ''}`}>
           <div className="hero-head">
@@ -151,19 +387,33 @@ export default function App() {
 
           <div className="hero-search-block">
             <form
-              className={`search-wrap ${speech.status === 'listening' ? 'is-listening' : ''}`}
-              onSubmit={(e) => { e.preventDefault(); void run(question) }}
+              className={`search-wrap ${isVoiceBusy ? 'is-listening' : ''}`}
+              onSubmit={(e) => {
+                e.preventDefault()
+                void run(question)
+              }}
             >
+              <span className="search-lead-icon" aria-hidden="true">
+                <SearchIcon />
+              </span>
               <input
+                ref={inputRef}
+                id="mandi-search"
                 autoFocus
-                placeholder={speech.status === 'listening' ? 'Listening… speak your question' : 'Search anything...  e.g. Which market has the cheapest tomato?'}
-                value={speech.status === 'listening' && speech.interim ? speech.interim : question}
+                placeholder={
+                  speech.status === 'listening'
+                    ? 'Listening… speak your question'
+                    : speech.status === 'transcribing'
+                      ? 'Transcribing with Groq Whisper…'
+                      : 'Ask anything… e.g. Which market has the cheapest tomato?'
+                }
+                value={isVoiceBusy && speech.interim ? speech.interim : question}
                 onChange={(e) => setQuestion(e.target.value)}
                 aria-label="Ask a question"
               />
               <button
                 type="button"
-                className={`btn btn-ghost mic ${speech.status === 'listening' ? 'mic-active' : ''}`}
+                className={`mic ${isVoiceBusy ? 'mic-active' : ''}`}
                 title={
                   speech.status === 'unsupported'
                     ? 'Voice needs Chrome or Edge'
@@ -173,68 +423,96 @@ export default function App() {
                 }
                 aria-label={speech.status === 'listening' ? 'Stop listening' : 'Ask by voice'}
                 aria-pressed={speech.status === 'listening'}
+                disabled={speech.status === 'transcribing'}
                 onClick={toggleMic}
               >
                 <MicIcon />
               </button>
-              <button type="submit" className="btn" disabled={loading}>
-                {loading ? 'Searching…' : 'Search'}
-              </button>
+              {loading && !question.trim() ? (
+                <button type="button" className="btn btn-stop" onClick={stopActive}>
+                  <StopIcon />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button type="submit" className="btn">
+                  Search
+                </button>
+              )}
             </form>
 
-            {speech.status === 'listening' && (
+            {isVoiceBusy && (
               <div className="voice-note" aria-live="polite">
-                <span className="pulse" />{' '}
-                {speech.interim || `Listening${status?.stt_available ? ' (Groq Whisper)' : ''} — ask your question, then pause.`}
+                <span className="pulse" />
+                <span>
+                  {speech.status === 'transcribing'
+                    ? 'Transcribing your voice with Groq Whisper…'
+                    : speech.interim || `Listening${status?.stt_available ? ' with Groq Whisper' : ''} — speak your question, then pause.`}
+                </span>
+                {speech.status === 'listening' && (
+                  <button type="button" className="voice-stop-pill" onClick={speech.stop}>
+                    Done
+                  </button>
+                )}
               </div>
             )}
             {speech.error && (
-              <div className="voice-note voice-error" role="status">{speech.error}</div>
+              <div className="voice-note voice-error" role="status">
+                {speech.error}
+              </div>
             )}
 
             {!hasResult && (
               <div className="chips">
                 {examples.slice(0, 3).map((ex) => (
-                  <button key={ex} className="chip" onClick={() => void run(ex)}>{ex}</button>
+                  <button key={ex} type="button" className="chip" onClick={() => void run(ex)}>
+                    <span>{ex}</span>
+                    <span className="chip-arrow" aria-hidden="true">
+                      <ArrowRightIcon />
+                    </span>
+                  </button>
                 ))}
               </div>
             )}
           </div>
+
           {meta && (
             <div className="home-bottom">
               <section className="result-directory" aria-label="Tracked commodities and states">
                 <div className="dir-card">
                   <div className="dir-card-head">
                     <h2>Tracked Vegetables &amp; Crops</h2>
-                    <span>{meta.commodities.length} wholesale commodities</span>
+                    <span>{hasResult ? `${meta.commodities.length} crops` : `${meta.commodities.length} wholesale commodities`}</span>
                   </div>
                   <div className="result-dir-pills result-dir-pills-crops">
-                    {meta.commodities.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        className="scope-pill scope-pill-action"
-                        onClick={() => void run(c)}
-                      >
-                        {c}
-                      </button>
-                    ))}
+                    {meta.commodities.map((c) => {
+                      const isActive = hasResult && activeCommodity.toLowerCase() === c.toLowerCase()
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          className={`scope-pill scope-pill-action ${isActive ? 'scope-pill-active' : ''}`}
+                          onClick={() => void run(c)}
+                        >
+                          {c}
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
                 <div className="dir-card">
                   <div className="dir-card-head">
                     <h2>Covered States</h2>
-                    <span>{meta.states.length} AGMARKNET regions</span>
+                    <span>{hasResult ? `${meta.states.length} states` : `${meta.states.length} AGMARKNET regions`}</span>
                   </div>
                   <div className="result-dir-pills result-dir-pills-states">
                     {meta.states.map((s) => {
-                      const activeCommodity = String(latest?.result?.parsed?.commodity || 'tomato').toLowerCase()
+                      const crop = (activeCommodity || 'tomato').toLowerCase()
                       return (
                         <button
                           key={s}
                           type="button"
                           className="scope-pill"
-                          onClick={() => void run(`Which market has the lowest ${activeCommodity} price in ${s}?`)}
+                          onClick={() => void run(`Which market has the lowest ${crop} price in ${s}?`)}
                         >
                           {s}
                         </button>
@@ -246,52 +524,104 @@ export default function App() {
 
               {!hasResult && (
                 <section className="coverage" aria-label="Dataset coverage">
-                  <div><strong>{meta.total_records.toLocaleString('en-IN')}</strong><span>records loaded</span></div>
-                  <div><strong>{meta.commodities.length}</strong><span>commodities</span></div>
-                  <div><strong>{meta.states.length}</strong><span>states covered</span></div>
-                  <div><strong>{meta.days}</strong><span>days of history</span></div>
+                  <div>
+                    <strong>{meta.total_records.toLocaleString('en-IN')}</strong>
+                    <span>records loaded</span>
+                  </div>
+                  <div>
+                    <strong>{meta.commodities.length}</strong>
+                    <span>commodities</span>
+                  </div>
+                  <div>
+                    <strong>{meta.states.length}</strong>
+                    <span>states covered</span>
+                  </div>
+                  <div>
+                    <strong>{meta.days}</strong>
+                    <span>days of history</span>
+                  </div>
                 </section>
               )}
             </div>
           )}
         </section>
-        {error && <div className="empty" role="alert">{error}</div>}
-        {loading && <div className="loader">Searching mandi records…</div>}
+
+        {error && (
+          <div className="empty" role="alert">
+            {error}
+          </div>
+        )}
 
         <div ref={threadRef} />
 
         {hasResult && (
-          <section className="thread">
+          <section className="thread" aria-label="Search answers">
             {turns.map((turn, index) => {
               const r = turn.result
               const isLatest = index === 0
-              const body = (
-                <>
-                  <div className="meta">
-                    <span>Intent: <b>{r.intent.replace('_', ' ')}</b></span>
-                    <span>{r.engine === 'llm' ? 'AI-generated SQL' : 'Rule-based'}</span>
-                    {r.source_date && <span>Data as of {r.source_date}</span>}
-                    <span>{r.count} record{r.count !== 1 ? 's' : ''}</span>
-                  </div>
 
-                  <div className="answer-text">{r.answer}</div>
-
-                  {r.unit_note && (
-                    <div className="unit-banner" role="note">
-                      <strong>Wholesale Unit Policy (₹/quintal only):</strong> {r.unit_note}
+              const renderBody = () => {
+                if (!r) {
+                  return (
+                    <div className="skeleton-wrap" aria-live="polite">
+                      <div className="stream-status">
+                        <span className="stream-dot" />
+                        <span>{turn.statusMessage ?? 'Checking latest mandi rates…'}</span>
+                      </div>
+                      <div className="skel skel-line" />
+                      <div className="skel skel-line-short" />
+                      <div className="skel skel-band" />
+                      <div className="skel skel-chart" />
                     </div>
-                  )}
+                  )
+                }
 
-                  {r.chart && r.chart.length > 0 && r.chart_type && (() => {
-                    const activeChartType = chartModes[turn.id] ?? r.chart_type
-                    return (
-                      <div className="card chart-card">
-                        <div className="card-header">
-                          <div className="card-label">
-                            {activeChartType === 'line'
-                              ? 'Modal price over time (₹ per quintal)'
-                              : 'Modal price visualization (₹ per quintal)'}
+                const activeChartType = chartModes[turn.id] ?? r.chart_type ?? 'bar'
+                const hasChart = Boolean(r.chart && r.chart.length >= 2 && r.chart_type)
+
+                return (
+                  <>
+                    <div className="answer-block">
+                      {turn.statusMessage && !r.answer && (
+                        <div className="stream-status" aria-live="polite">
+                          <span className="stream-dot" />
+                          <span>{turn.statusMessage}</span>
+                        </div>
+                      )}
+                      {(r.answer || !turn.isStreaming) && (
+                        <div className="answer-text" aria-live="polite">
+                          {r.answer}
+                          {turn.isStreaming && <span className="stream-caret" aria-hidden="true" />}
+                        </div>
+                      )}
+                    </div>
+
+                    {r.unit_note && (
+                      <div className="unit-banner" role="note">
+                        <strong>Wholesale unit policy (₹/quintal only):</strong> {r.unit_note}
+                      </div>
+                    )}
+
+                    {r.highlights && r.highlights.length > 0 && (
+                      <div className="highlights-band" aria-label="Key price takeaways">
+                        {r.highlights.map((h) => (
+                          <div key={h.label} className={`highlight-cell tone-${h.tone ?? 'neutral'}`}>
+                            <span className="highlight-label">{h.label}</span>
+                            <strong className="highlight-value">{h.value}</strong>
+                            {h.detail && <span className="highlight-detail">{h.detail}</span>}
                           </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {hasChart && r.chart && (
+                      <div className="chart-band">
+                        <div className="section-bar">
+                          <span className="section-label">
+                            {activeChartType === 'line'
+                              ? 'Price trend over time (₹ per quintal)'
+                              : 'Wholesale modal rates (₹ per quintal)'}
+                          </span>
                           <div className="chart-toggle" role="group" aria-label="Chart visualization type">
                             <button
                               type="button"
@@ -311,58 +641,92 @@ export default function App() {
                         </div>
                         <ChartView type={activeChartType} data={r.chart} />
                       </div>
-                    )
-                  })()}
+                    )}
 
-                  {r.count === 0 ? (
-                    <div className="scope-callout" role="status">
-                      <div className="scope-callout-title">
-                        {r.intent === 'invalid'
-                          ? 'Unrecognized query format — search by commodity, market, or state'
-                          : 'Commodity not in portal dataset — choose a tracked crop below'}
+                    {r.count === 0 ? (
+                      <div className="scope-callout" role="status">
+                        <div className="scope-callout-title">
+                          {r.intent === 'invalid'
+                            ? 'Unrecognized query format — search by commodity, market, or state'
+                            : 'Not in tracked mandi crops — pick an available commodity below'}
+                        </div>
+                        <p className="scope-callout-desc">
+                          This portal tracks wholesale AGMARKNET rates for{' '}
+                          <b>{(r.supported_commodities ?? meta?.commodities ?? []).join(', ')}</b>{' '}
+                          across <b>{(r.supported_states ?? meta?.states ?? []).length || 12} Indian states</b>.
+                        </p>
+                        <div className="scope-pills">
+                          {(r.supported_commodities ?? meta?.commodities ?? []).map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              className="scope-pill scope-pill-action"
+                              onClick={() => void run(c)}
+                            >
+                              {c}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <p className="scope-callout-desc">
-                        This portal covers wholesale AGMARKNET mandi records for{' '}
-                        <b>{(r.supported_commodities ?? meta?.commodities ?? []).join(', ')}</b>{' '}
-                        across <b>{(r.supported_states ?? meta?.states ?? []).length || 12} Indian states</b>.
-                      </p>
-                      <div className="scope-pills">
-                        {(r.supported_commodities ?? meta?.commodities ?? []).map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            className="scope-pill scope-pill-action"
-                            onClick={() => void run(c)}
-                          >
-                            Search {c}
-                          </button>
-                        ))}
+                    ) : isDateSeriesResult(r) && r.rows.length > 8 ? (
+                      <details className="table-details">
+                        <summary>Show all {r.rows.length} daily rates</summary>
+                        <div className="table-details-body">
+                          <ResultsTable
+                            columns={r.columns}
+                            rows={r.rows}
+                            caption="Daily wholesale prices"
+                          />
+                        </div>
+                      </details>
+                    ) : (
+                      <ResultsTable
+                        columns={r.columns}
+                        rows={r.rows}
+                        caption={r.intent === 'compare' ? 'State-by-state average rates' : 'Market rate breakdown'}
+                      />
+                    )}
+
+                    {(r.sql_used || r.rationale) && (
+                      <div className="turn-footer">
+                        <details className="trace">
+                          <summary>Query details</summary>
+                          <div className="trace-panel">
+                            <div className="trace-meta">
+                              {r.engine === 'llm' ? 'AI-assisted lookup (read-only SQL)' : 'Direct rule lookup'}
+                              {r.source_date_label ? ` · Data as of ${r.source_date_label}` : ''}
+                            </div>
+                            {r.rationale && <p className="trace-note">{r.rationale}</p>}
+                            {r.sql_used && <pre>{r.sql_used}</pre>}
+                          </div>
+                        </details>
                       </div>
-                    </div>
-                  ) : r.intent === 'trend' && r.rows.length > 8 ? (
-                    <details className="table-details">
-                      <summary>Show all {r.rows.length} daily values</summary>
-                      <div className="table-details-body">
-                        <ResultsTable columns={r.columns} rows={r.rows} />
-                      </div>
-                    </details>
-                  ) : (
-                    <ResultsTable columns={r.columns} rows={r.rows} />
-                  )}
-                  <details className="trace">
-                    <summary>How this was answered</summary>
-                    {r.rationale && <p className="trace-note">{r.rationale}</p>}
-                    {r.parsed && <pre>{JSON.stringify(r.parsed, null, 2)}</pre>}
-                    {r.sql_used && <pre>{r.sql_used}</pre>}
-                  </details>
-                </>
-              )
+                    )}
+                  </>
+                )
+              }
 
               if (isLatest) {
                 return (
-                  <article key={turn.id} className="turn">
-                    <div className="turn-q"><span>You asked</span>{turn.question}</div>
-                    {body}
+                  <article key={turn.id} className="turn" data-streaming={turn.isStreaming ? 'true' : 'false'}>
+                    <div className="turn-header">
+                      <h2 className="turn-q">{turn.question}</h2>
+                      <div className="turn-header-right">
+                        {r && <span className="freshness-meta">{formatRecordMeta(r)}</span>}
+                        {r?.answer && !turn.isStreaming && (
+                          <button
+                            type="button"
+                            className={`quiet-action ${copiedId === turn.id ? 'is-copied' : ''}`}
+                            onClick={() => void copyAnswer(turn.id, r.answer)}
+                            title="Copy summary text"
+                          >
+                            {copiedId === turn.id ? <CheckIcon /> : <CopyIcon />}
+                            <span>{copiedId === turn.id ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {renderBody()}
                   </article>
                 )
               }
@@ -371,9 +735,9 @@ export default function App() {
                 <details key={turn.id} className="turn turn-collapsed">
                   <summary>
                     <span>{turn.question}</span>
-                    <em>{turn.result.count} records</em>
+                    <em>{r ? formatRecordMeta(r) : 'Previous query'}</em>
                   </summary>
-                  <div className="turn-body">{body}</div>
+                  <div className="turn-body">{renderBody()}</div>
                 </details>
               )
             })}
@@ -381,9 +745,14 @@ export default function App() {
             {followUps.length > 0 && !loading && (
               <div className="followups">
                 <span className="followups-label">Ask next</span>
-                <div className="chips chips-left">
+                <div className="chips-left">
                   {followUps.map((f) => (
-                    <button key={f} className="chip" onClick={() => void run(f)}>{f}</button>
+                    <button key={f} type="button" className="chip" onClick={() => void run(f)}>
+                      <span>{f}</span>
+                      <span className="chip-arrow" aria-hidden="true">
+                        <ArrowRightIcon />
+                      </span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -395,11 +764,11 @@ export default function App() {
       <footer className="footer">
         <span>
           Source: AGMARKNET / data.gov.in
-          {meta?.date_range && <> • {meta.date_range[0]} to {meta.date_range[1]}</>}
+          {meta?.date_range && <> · {formatDateRange(meta.date_range)}</>}
         </span>
         <span>
-          {status?.llm_available ? 'LLM SQL + read-only guard' : 'Rules engine'} •{' '}
-          {status?.stt_available ? 'Groq Whisper Voice STT' : 'Voice on-device'}
+          {status?.llm_available ? 'Live AI lookup' : 'Instant rules'} ·{' '}
+          {status?.stt_available ? 'Groq Whisper voice' : 'Browser voice'}
         </span>
       </footer>
     </>

@@ -1,3 +1,10 @@
+export interface HighlightItem {
+  label: string
+  value: string
+  detail: string
+  tone?: 'primary' | 'neutral' | 'up' | 'down' | 'flat'
+}
+
 export interface AskResult {
   intent: string
   answer: string
@@ -5,9 +12,11 @@ export interface AskResult {
   rows: (string | number)[][]
   count: number
   source_date: string | null
+  source_date_label?: string
   sql_used: string | null
   chart_type?: 'bar' | 'line' | null
-  chart?: { name: string; value: number }[]
+  chart?: { name: string; value: number; [key: string]: string | number }[]
+  highlights?: HighlightItem[]
   engine?: 'llm' | 'rules'
   rationale?: string
   question?: string
@@ -15,11 +24,19 @@ export interface AskResult {
   supported_commodities?: string[]
   supported_states?: string[]
   unit_note?: string
+  streaming?: boolean
 }
 
 export interface HistoryTurn {
   question: string
   parsed?: Record<string, unknown> | null
+}
+
+export interface StreamHandlers {
+  onStatus?: (stage: string, message: string) => void
+  onData?: (partial: AskResult) => void
+  onDelta?: (text: string) => void
+  onDone?: (finalAnswer: string) => void
 }
 
 export async function askQuestion(question: string, history: HistoryTurn[] = []): Promise<AskResult> {
@@ -30,6 +47,100 @@ export async function askQuestion(question: string, history: HistoryTurn[] = [])
   })
   if (!res.ok) throw new Error(`Backend ${res.status}`)
   return res.json()
+}
+
+export async function askQuestionStream(
+  question: string,
+  history: HistoryTurn[] = [],
+  handlers: StreamHandlers = {},
+  signal?: AbortSignal,
+): Promise<AskResult> {
+  const res = await fetch('/api/ask/stream', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({ question, history: history.slice(-6) }),
+    signal,
+  })
+
+  if (!res.ok || !res.body) {
+    // Clean fallback to synchronous /api/ask if streaming endpoint is unavailable
+    const fallback = await askQuestion(question, history)
+    handlers.onData?.(fallback)
+    handlers.onDone?.(fallback.answer)
+    return fallback
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  const state: { result: AskResult | null; answer: string } = { result: null, answer: '' }
+
+  const dispatchEvent = (rawBlock: string) => {
+    let eventName = 'message'
+    const dataLines: string[] = []
+    for (const rawLine of rawBlock.split(/\r?\n/)) {
+      if (rawLine.startsWith('event:')) {
+        eventName = rawLine.slice(6).trim()
+      } else if (rawLine.startsWith('data:')) {
+        dataLines.push(rawLine.slice(5).trim())
+      }
+    }
+    if (!dataLines.length) return
+    let payload: Record<string, unknown>
+    try {
+      payload = JSON.parse(dataLines.join('\n')) as Record<string, unknown>
+    } catch {
+      return
+    }
+
+    if (eventName === 'status') {
+      handlers.onStatus?.(String(payload.stage ?? ''), String(payload.message ?? ''))
+    } else if (eventName === 'data') {
+      const parsed = payload as unknown as AskResult
+      state.result = parsed
+      state.answer = String(parsed.answer ?? '')
+      handlers.onData?.(parsed)
+    } else if (eventName === 'delta') {
+      const chunk = String(payload.text ?? '')
+      if (chunk) {
+        state.answer += chunk
+        handlers.onDelta?.(chunk)
+      }
+    } else if (eventName === 'done') {
+      const finalAns = String(payload.answer ?? state.answer).trim()
+      state.answer = finalAns
+      if (state.result) {
+        state.result = { ...state.result, answer: finalAns, streaming: false }
+      }
+      handlers.onDone?.(finalAns)
+    } else if (eventName === 'error') {
+      throw new Error(String(payload.message ?? 'Streaming error'))
+    }
+  }
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let sep = buffer.indexOf('\n\n')
+    while (sep !== -1) {
+      const block = buffer.slice(0, sep).trim()
+      buffer = buffer.slice(sep + 2)
+      if (block) dispatchEvent(block)
+      sep = buffer.indexOf('\n\n')
+    }
+  }
+  if (buffer.trim()) {
+    dispatchEvent(buffer.trim())
+  }
+
+  if (!state.result) {
+    throw new Error('Stream ended without data')
+  }
+  return { ...state.result, answer: state.answer || state.result.answer, streaming: false }
 }
 
 export async function fetchExamples(): Promise<string[]> {
