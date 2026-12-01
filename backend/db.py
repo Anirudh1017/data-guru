@@ -23,6 +23,15 @@ CREATE INDEX IF NOT EXISTS idx_state ON mandi_prices(state);
 CREATE INDEX IF NOT EXISTS idx_modal ON mandi_prices(modal_price);
 """
 
+def db_signature() -> tuple[int, int]:
+    """Lightweight file signature (mtime_ns, size) for auto-invalidating read caches."""
+    try:
+        st = DB_PATH.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
 def get_conn():
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row

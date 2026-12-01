@@ -1,6 +1,6 @@
 """Rule-based NL parser. Handles V1 intents plus trends and follow-ups — no API key."""
 import re
-from db import get_conn
+from db import db_signature, get_conn
 
 COMMODITY_ALIASES = {
     "tomato": "Tomato", "tomatoes": "Tomato",
@@ -98,15 +98,28 @@ def is_junk_query(question: str) -> bool:
         return True
     return False
 
+_DISTINCT_CACHE_SIG: tuple[int, int] | None = None
+_DISTINCT_CACHE: dict[str, list[str]] = {}
+
+
 def _distinct(column: str) -> list[str]:
+    global _DISTINCT_CACHE_SIG
+    sig = db_signature()
+    if _DISTINCT_CACHE_SIG != sig:
+        _DISTINCT_CACHE.clear()
+        _DISTINCT_CACHE_SIG = sig
+    if column in _DISTINCT_CACHE:
+        return _DISTINCT_CACHE[column]
     try:
         with get_conn() as conn:
-            return [
+            values = [
                 r[0]
                 for r in conn.execute(
                     f"SELECT DISTINCT {column} FROM mandi_prices WHERE {column} IS NOT NULL ORDER BY {column}"
                 )
             ]
+        _DISTINCT_CACHE[column] = values
+        return values
     except Exception:
         return []
 

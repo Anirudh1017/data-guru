@@ -264,7 +264,7 @@ export default function App() {
                 ),
               )
             },
-            onDone: (finalAnswer) => {
+            onDone: (finalAnswer, elapsedMs) => {
               setTurns((prev) =>
                 prev.map((t) =>
                   t.id === turnId
@@ -273,7 +273,12 @@ export default function App() {
                         isStreaming: false,
                         statusMessage: undefined,
                         result: t.result
-                          ? { ...t.result, answer: finalAnswer || t.result.answer, streaming: false }
+                          ? {
+                              ...t.result,
+                              answer: finalAnswer || t.result.answer,
+                              elapsed_ms: elapsedMs ?? t.result.elapsed_ms,
+                              streaming: false,
+                            }
                           : t.result,
                       }
                     : t,
@@ -287,10 +292,29 @@ export default function App() {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return
         }
-        setTurns((prev) => prev.filter((t) => !(t.id === turnId && t.result === null)))
-        setError(
-          'Could not reach the backend server. Start it with: cd backend && python -m uvicorn main:app --port 8000 --reload',
+        let hadPartialData = false
+        setTurns((prev) =>
+          prev
+            .map((t) => {
+              if (t.id !== turnId) return t
+              if (t.result !== null) {
+                hadPartialData = true
+                return {
+                  ...t,
+                  isStreaming: false,
+                  statusMessage: undefined,
+                  result: { ...t.result, streaming: false },
+                }
+              }
+              return t
+            })
+            .filter((t) => !(t.id === turnId && t.result === null)),
         )
+        if (!hadPartialData) {
+          setError(
+            'Could not reach the backend server. Start it with: cd backend && python -m uvicorn main:app --port 8000 --reload',
+          )
+        }
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null
@@ -627,29 +651,29 @@ export default function App() {
                 ))}
               </div>
             )}
-
-            {meta && !hasResult && (
-              <section className="coverage" aria-label="Dataset coverage">
-                <div>
-                  <strong>{meta.total_records.toLocaleString('en-IN')}</strong>
-                  <span>records loaded</span>
-                </div>
-                <div>
-                  <strong>{meta.commodities.length}</strong>
-                  <span>commodities</span>
-                </div>
-                <div>
-                  <strong>{meta.states.length}</strong>
-                  <span>states covered</span>
-                </div>
-                <div>
-                  <strong>{meta.days}</strong>
-                  <span>days of history</span>
-                </div>
-              </section>
-            )}
           </div>
         </div>
+
+        {meta && !hasResult && (
+          <section className="coverage" aria-label="Dataset coverage">
+            <div>
+              <strong>{meta.total_records.toLocaleString('en-IN')}</strong>
+              <span>records loaded</span>
+            </div>
+            <div>
+              <strong>{meta.commodities.length}</strong>
+              <span>commodities</span>
+            </div>
+            <div>
+              <strong>{meta.states.length}</strong>
+              <span>states covered</span>
+            </div>
+            <div>
+              <strong>{meta.days}</strong>
+              <span>days of history</span>
+            </div>
+          </section>
+        )}
 
         {error && (
           <div className="empty" role="alert">
@@ -799,6 +823,8 @@ export default function App() {
                           <div className="trace-panel">
                             <div className="trace-meta">
                               {r.engine === 'llm' ? 'AI-assisted lookup (read-only SQL)' : 'Direct rule lookup'}
+                              {r.cached ? ' · cached SQL' : ''}
+                              {typeof r.elapsed_ms === 'number' ? ` · ${(r.elapsed_ms / 1000).toFixed(1)}s` : ''}
                               {r.source_date_label ? ` · Data as of ${r.source_date_label}` : ''}
                             </div>
                             {r.rationale && <p className="trace-note">{r.rationale}</p>}

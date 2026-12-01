@@ -45,6 +45,46 @@ check("avg_modal humanized", _humanize_column("avg_modal") == "Avg Modal Price (
 check("arrival_date humanized", _humanize_column("arrival_date") == "Date")
 check("already formatted preserved", _humanize_column("Modal (₹)") == "Modal (₹)")
 
+print("\n== Prompt quality & text sanitization ==")
+dirty = "Onion prices slipped\u202fby **₹11** (\u20110.4%) on\u00a04\u202fNov\u202f2026."
+cleaned = llm.clean_answer_text(dirty)
+check("clean_answer_text strips nbsp/narrow-space/non-breaking-hyphen/markdown", cleaned == "Onion prices slipped by ₹11 (-0.4%) on 4 Nov 2026.", repr(cleaned))
+
+msgs = llm._phrase_messages(
+    "How have onion prices moved?",
+    ["Date", "Avg Modal Price (₹/quintal)"],
+    [["2026-10-15", 2929], ["2026-11-04", 2918]],
+    highlights=[
+        {"label": "Latest rate", "value": "₹2,918/qtl", "detail": "4 Nov 2026"},
+        {"label": "21-day shift", "value": "-₹11 (-0.4%)", "detail": "Prices eased"},
+    ],
+    source_date="2026-11-04",
+)
+user_prompt = msgs[1]["content"]
+check("phrase prompt formats ISO dates to readable dates", "15 Oct 2026" in user_prompt and "4 Nov 2026" in user_prompt and "2026-10-15" not in user_prompt, user_prompt)
+check("phrase prompt embeds verified highlight facts", "21-day shift: -₹11 (-0.4%) (Prices eased)" in user_prompt, user_prompt)
+
+print("\n== SQL cache hit & invalidation ==")
+llm.clear_cache()
+real_chat = llm._chat
+calls = {"n": 0}
+try:
+    def fake_chat(messages, temperature=0.0, max_tokens=500, **kw):
+        calls["n"] += 1
+        return '{"sql": "SELECT market, state, modal_price FROM mandi_prices WHERE LOWER(commodity)=\'tomato\' LIMIT 5", "rationale": "cached test"}'
+
+    llm._chat = fake_chat
+    first_sql = llm.generate_sql("Cheapest tomato test")
+    second_sql = llm.generate_sql("  cheapest   tomato TEST  ")
+    check("first SQL call misses cache", first_sql["cached"] is False and calls["n"] == 1, (first_sql, calls["n"]))
+    check("repeat normalized SQL call hits cache", second_sql["cached"] is True and calls["n"] == 1, (second_sql, calls["n"]))
+    llm.clear_cache()
+    third_sql = llm.generate_sql("Cheapest tomato test")
+    check("clear_cache forces fresh SQL generation", third_sql["cached"] is False and calls["n"] == 2, (third_sql, calls["n"]))
+finally:
+    llm._chat = real_chat
+    llm.clear_cache()
+
 print("\n== SSE streaming (rules path) ==")
 real_avail = llm.available
 llm.available = lambda: False
@@ -104,12 +144,30 @@ finally:
 
 if settings.llm_available():
     print(f"\n== Live Groq SSE streaming ({settings.LLM_MODEL}) ==")
+    llm.clear_cache()
     resp_live = client.post("/api/ask/stream", json={"question": "Which market has the cheapest onion price?"})
     ev_live = parse_sse(resp_live.text)
     deltas_live = [p["text"] for e, p in ev_live if e == "delta"]
     data_live = next((p for e, p in ev_live if e == "data"), {})
     done_live = next((p for e, p in ev_live if e == "done"), {})
-    check("live stream emitted data + deltas + done", bool(data_live.get("rows")) and len(deltas_live) >= 1 and len(done_live.get("answer", "")) > 10, {"deltas": len(deltas_live), "done": done_live})
+    ans_live = done_live.get("answer", "")
+    check("live stream emitted data + deltas + done", bool(data_live.get("rows")) and len(deltas_live) >= 1 and len(ans_live) > 10, {"deltas": len(deltas_live), "done": done_live})
+    check("live answer free of weird unicode & ISO dates", "\u202f" not in ans_live and "\u2011" not in ans_live and "2026-" not in ans_live and "**" not in ans_live, repr(ans_live))
+
+    # Second call should hit SQL cache and deliver data much faster
+    resp_cached = client.post("/api/ask/stream", json={"question": "Which market has the cheapest onion price?"})
+    ev_cached = parse_sse(resp_cached.text)
+    data_cached = next((p for e, p in ev_cached if e == "data"), {})
+    check("repeat stream hits SQL cache", data_cached.get("cached") is True and data_cached.get("data_ms", 9999) < 200, data_cached.get("data_ms"))
+
+    # Trend query should align with highlights and avoid raw ISO dates
+    resp_trend = client.post("/api/ask/stream", json={"question": "How have onion prices moved over the last two weeks?"})
+    ev_trend = parse_sse(resp_trend.text)
+    done_trend = next((p for e, p in ev_trend if e == "done"), {})
+    ans_trend = done_trend.get("answer", "")
+    check("live trend prose clean & human-dated", len(ans_trend) > 15 and "2026-" not in ans_trend and "\u202f" not in ans_trend and "\u2011" not in ans_trend, repr(ans_trend))
+    print(f"   sample live cheapest ({data_live.get('data_ms')}ms data, {done_live.get('elapsed_ms')}ms total; cached data {data_cached.get('data_ms')}ms): {ans_live}")
+    print(f"   sample live trend ({done_trend.get('elapsed_ms')}ms total): {ans_trend}")
 
 print("\n" + ("ALL STREAMING CHECKS PASS" if not failures else f"{len(failures)} FAILURES: {failures}"))
 sys.exit(1 if failures else 0)

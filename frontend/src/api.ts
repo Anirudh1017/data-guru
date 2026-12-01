@@ -25,6 +25,9 @@ export interface AskResult {
   supported_states?: string[]
   unit_note?: string
   streaming?: boolean
+  cached?: boolean
+  data_ms?: number
+  elapsed_ms?: number
 }
 
 export interface HistoryTurn {
@@ -36,7 +39,7 @@ export interface StreamHandlers {
   onStatus?: (stage: string, message: string) => void
   onData?: (partial: AskResult) => void
   onDelta?: (text: string) => void
-  onDone?: (finalAnswer: string) => void
+  onDone?: (finalAnswer: string, elapsedMs?: number) => void
 }
 
 export async function askQuestion(question: string, history: HistoryTurn[] = []): Promise<AskResult> {
@@ -76,7 +79,11 @@ export async function askQuestionStream(
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  const state: { result: AskResult | null; answer: string } = { result: null, answer: '' }
+  const state: { result: AskResult | null; answer: string; doneCalled: boolean; elapsedMs?: number } = {
+    result: null,
+    answer: '',
+    doneCalled: false,
+  }
 
   const dispatchEvent = (rawBlock: string) => {
     let eventName = 'message'
@@ -111,11 +118,14 @@ export async function askQuestionStream(
       }
     } else if (eventName === 'done') {
       const finalAns = String(payload.answer ?? state.answer).trim()
+      const elapsedMs = typeof payload.elapsed_ms === 'number' ? payload.elapsed_ms : undefined
       state.answer = finalAns
+      state.elapsedMs = elapsedMs
+      state.doneCalled = true
       if (state.result) {
-        state.result = { ...state.result, answer: finalAns, streaming: false }
+        state.result = { ...state.result, answer: finalAns, elapsed_ms: elapsedMs, streaming: false }
       }
-      handlers.onDone?.(finalAns)
+      handlers.onDone?.(finalAns, elapsedMs)
     } else if (eventName === 'error') {
       throw new Error(String(payload.message ?? 'Streaming error'))
     }
@@ -140,7 +150,11 @@ export async function askQuestionStream(
   if (!state.result) {
     throw new Error('Stream ended without data')
   }
-  return { ...state.result, answer: state.answer || state.result.answer, streaming: false }
+  if (!state.doneCalled) {
+    const fallbackAns = (state.answer || state.result.answer || '').trim()
+    handlers.onDone?.(fallbackAns, state.elapsedMs)
+  }
+  return { ...state.result, answer: state.answer || state.result.answer, elapsed_ms: state.elapsedMs, streaming: false }
 }
 
 export async function fetchExamples(): Promise<string[]> {

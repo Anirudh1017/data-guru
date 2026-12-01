@@ -1,10 +1,44 @@
 """Query builders for the rule-based path, plus the executor for LLM-generated SQL."""
 from datetime import date
 
-from db import get_conn
+from db import db_signature, get_conn
 from sql_guard import execute_readonly
 
 MAX_ROWS = 50
+_CATALOG_CACHE: tuple[tuple[int, int], dict] | None = None
+
+
+def get_db_catalog() -> dict:
+    """Cached dataset metadata (auto-refreshes whenever data_guru.db changes)."""
+    global _CATALOG_CACHE
+    sig = db_signature()
+    if _CATALOG_CACHE is not None and _CATALOG_CACHE[0] == sig:
+        return _CATALOG_CACHE[1]
+    try:
+        with get_conn() as conn:
+            total = int(conn.execute("SELECT COUNT(*) FROM mandi_prices").fetchone()[0])
+            commodities = [r[0] for r in conn.execute("SELECT DISTINCT commodity FROM mandi_prices ORDER BY commodity")]
+            states = [r[0] for r in conn.execute("SELECT DISTINCT state FROM mandi_prices ORDER BY state")]
+            dates = [r[0] for r in conn.execute("SELECT DISTINCT arrival_date FROM mandi_prices WHERE arrival_date IS NOT NULL ORDER BY arrival_date")]
+        catalog = {
+            "total_records": total,
+            "latest_date": dates[-1] if dates else None,
+            "date_range": [dates[0], dates[-1]] if dates else None,
+            "days": len(dates),
+            "commodities": commodities,
+            "states": states,
+        }
+        _CATALOG_CACHE = (sig, catalog)
+        return catalog
+    except Exception:
+        return {
+            "total_records": 0,
+            "latest_date": None,
+            "date_range": None,
+            "days": 0,
+            "commodities": [],
+            "states": [],
+        }
 
 
 def _fmt_date(iso: str | None) -> str:
@@ -697,16 +731,10 @@ def run_generated_sql(sql: str, parsed: dict | None = None) -> dict:
     """Execute guarded LLM SQL and shape it like the rule-based responses."""
     result = execute_readonly(sql)
     columns, rows = result["columns"], result["rows"]
-    latest = None
-    avail_commodities: list[str] = []
-    state_list: list[str] = []
-    try:
-        with get_conn() as conn:
-            latest = _latest_date(conn)
-            avail_commodities = _commodity_list(conn)
-            state_list = [r[0] for r in conn.execute("SELECT DISTINCT state FROM mandi_prices ORDER BY state")]
-    except Exception:
-        pass
+    catalog = get_db_catalog()
+    latest = catalog.get("latest_date")
+    avail_commodities: list[str] = list(catalog.get("commodities") or [])
+    state_list: list[str] = list(catalog.get("states") or [])
 
     count = len(rows)
     if count and columns:
