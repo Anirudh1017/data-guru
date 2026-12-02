@@ -1,0 +1,12 @@
+{
+  "name": "data-guru",
+  "version": "2.4.0",
+  "private": true,
+  "description": "DATA GURU — Indian Mandi Price Portal (FastAPI + React + SQLite + Groq AI/Whisper)",
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "dev": "node scripts/start.mjs",
+    "setup": "node scripts/start.mjs --setup-only",
+    "build": "npm --prefix frontend run build"
+  }
+}
