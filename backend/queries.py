@@ -317,6 +317,30 @@ def _build_highlights(
                     return f"{base}, {r[state_idx]}" if base else str(r[state_idx])
                 return base
 
+            is_comparison = intent == "compare" or (
+                label_idx == 0
+                and lowered[0] in ("state", "commodity")
+                and len(priced) <= 6
+            )
+            spread = high_val - low_val
+            spread_pct = (spread / low_val * 100.0) if low_val > 0 else 0.0
+
+            middle_tile = (
+                {
+                    "label": "Price spread",
+                    "value": f"{_fmt_rupees(spread)}/qtl" if spread >= 1 else "₹0/qtl",
+                    "detail": f"{spread_pct:.1f}% gap (high vs low)" if spread >= 1 else "Identical rates",
+                    "tone": "neutral",
+                }
+                if is_comparison
+                else {
+                    "label": "Average rate",
+                    "value": f"{_fmt_rupees(avg_val)}/qtl",
+                    "detail": f"Across {len(priced)} listings",
+                    "tone": "neutral",
+                }
+            )
+
             return [
                 {
                     "label": "Lowest rate",
@@ -324,12 +348,7 @@ def _build_highlights(
                     "detail": _place(low_row) or f"Across {len(priced)} entries",
                     "tone": "primary",
                 },
-                {
-                    "label": "Average rate",
-                    "value": f"{_fmt_rupees(avg_val)}/qtl",
-                    "detail": f"Across {len(priced)} {'states' if intent == 'compare' else 'listings'}",
-                    "tone": "neutral",
-                },
+                middle_tile,
                 {
                     "label": "Highest rate",
                     "value": f"{_fmt_rupees(high_val)}/qtl",

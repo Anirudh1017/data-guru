@@ -19,6 +19,7 @@ import LotCalculator, { extractRateOptions } from './components/LotCalculator'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BookmarkIcon,
   CalculatorIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -27,10 +28,12 @@ import {
   CopyIcon,
   MicIcon,
   MoonIcon,
+  PrintIcon,
   SearchIcon,
   ShareIcon,
   StopIcon,
   SunIcon,
+  SwapIcon,
 } from './components/Icons'
 import { useSpeech } from './hooks/useSpeech'
 
@@ -46,6 +49,7 @@ interface Turn {
 type OpenTray = 'crops' | 'states' | 'compare' | 'recent' | null
 
 const RECENT_STORAGE_KEY = 'data_guru_recent_queries_v1'
+const PINNED_STORAGE_KEY = 'data_guru_pinned_queries_v1'
 const THEME_STORAGE_KEY = 'data_guru_theme_v1'
 
 type ThemeMode = 'dark' | 'light'
@@ -60,23 +64,39 @@ function loadTheme(): ThemeMode {
   return 'dark'
 }
 
-function loadRecentQueries(): string[] {
+function loadStoredList(key: string, max: number): string[] {
   try {
-    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY)
+    const raw = window.localStorage.getItem(key)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 6) : []
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, max) : []
   } catch {
     return []
   }
 }
 
-function saveRecentQueries(list: string[]) {
+function saveStoredList(key: string, list: string[], max: number) {
   try {
-    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(list.slice(0, 6)))
+    window.localStorage.setItem(key, JSON.stringify(list.slice(0, max)))
   } catch {
     // Storage unavailable
   }
+}
+
+function loadRecentQueries(): string[] {
+  return loadStoredList(RECENT_STORAGE_KEY, 6)
+}
+
+function saveRecentQueries(list: string[]) {
+  saveStoredList(RECENT_STORAGE_KEY, list, 6)
+}
+
+function loadPinnedQueries(): string[] {
+  return loadStoredList(PINNED_STORAGE_KEY, 8)
+}
+
+function savePinnedQueries(list: string[]) {
+  saveStoredList(PINNED_STORAGE_KEY, list, 8)
 }
 
 let nextId = 1
@@ -176,9 +196,14 @@ export default function App() {
   const [sharedId, setSharedId] = useState<number | null>(null)
   const [openTray, setOpenTray] = useState<OpenTray>(null)
   const [recentQueries, setRecentQueries] = useState<string[]>(() => loadRecentQueries())
+  const [pinnedQueries, setPinnedQueries] = useState<string[]>(() => loadPinnedQueries())
+  const [cmpMode, setCmpMode] = useState<'states' | 'crops'>('states')
   const [cmpCrop, setCmpCrop] = useState('Potato')
   const [cmpStateA, setCmpStateA] = useState('Tamil Nadu')
   const [cmpStateB, setCmpStateB] = useState('Kerala')
+  const [cmpStateC, setCmpStateC] = useState('')
+  const [cmpCrops, setCmpCrops] = useState<string[]>(['Tomato', 'Onion'])
+  const [cmpCropState, setCmpCropState] = useState('')
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme())
   const started = useRef(false)
   const threadRef = useRef<HTMLDivElement>(null)
@@ -391,7 +416,7 @@ export default function App() {
     document.documentElement.dataset.theme = theme
     const metaTheme = document.querySelector('meta[name="theme-color"]')
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#0c0b0a' : '#ece9e2')
+      metaTheme.setAttribute('content', theme === 'dark' ? '#090909' : '#f3f3f1')
     }
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme)
@@ -490,20 +515,70 @@ export default function App() {
     }
   }
 
+  function swapCompareStates() {
+    setCmpStateA(cmpStateB)
+    setCmpStateB(cmpStateA)
+  }
+
+  function toggleCompareCrop(crop: string) {
+    setCmpCrops((prev) => {
+      if (prev.includes(crop)) {
+        return prev.length <= 2 ? prev : prev.filter((c) => c !== crop)
+      }
+      if (prev.length >= 4) return [...prev.slice(1), crop]
+      return [...prev, crop]
+    })
+  }
+
   function submitCompare(e: React.FormEvent) {
     e.preventDefault()
-    if (!cmpCrop || !cmpStateA || !cmpStateB) return
-    if (cmpStateA === cmpStateB) {
-      void run(`What is the ${cmpCrop.toLowerCase()} price in ${cmpStateA}?`)
+    if (cmpMode === 'crops') {
+      const selected = cmpCrops.slice(0, 4)
+      if (selected.length < 2) return
+      const joined =
+        selected.length === 2
+          ? `${selected[0].toLowerCase()} and ${selected[1].toLowerCase()}`
+          : `${selected.slice(0, -1).map((c) => c.toLowerCase()).join(', ')}, and ${selected[selected.length - 1].toLowerCase()}`
+      const scope = cmpCropState ? ` in ${cmpCropState}` : ''
+      void run(`Compare ${joined} wholesale prices${scope}.`)
       return
     }
-    void run(`Compare ${cmpCrop.toLowerCase()} prices in ${cmpStateA} and ${cmpStateB}.`)
+    if (!cmpCrop) return
+    const uniqueStates = Array.from(new Set([cmpStateA, cmpStateB, cmpStateC].filter(Boolean)))
+    if (!uniqueStates.length) return
+    if (uniqueStates.length === 1) {
+      void run(`What is the ${cmpCrop.toLowerCase()} price in ${uniqueStates[0]}?`)
+      return
+    }
+    const statesText =
+      uniqueStates.length === 2
+        ? `${uniqueStates[0]} and ${uniqueStates[1]}`
+        : `${uniqueStates.slice(0, -1).join(', ')}, and ${uniqueStates[uniqueStates.length - 1]}`
+    void run(`Compare ${cmpCrop.toLowerCase()} prices in ${statesText}.`)
+  }
+
+  function togglePin(q: string) {
+    const trimmed = q.trim()
+    if (!trimmed) return
+    setPinnedQueries((prev) => {
+      const exists = prev.some((item) => item.toLowerCase() === trimmed.toLowerCase())
+      const next = exists
+        ? prev.filter((item) => item.toLowerCase() !== trimmed.toLowerCase())
+        : [trimmed, ...prev].slice(0, 8)
+      savePinnedQueries(next)
+      return next
+    })
+  }
+
+  function isPinned(q: string): boolean {
+    const norm = q.trim().toLowerCase()
+    return pinnedQueries.some((item) => item.toLowerCase() === norm)
   }
 
   function clearRecent() {
     setRecentQueries([])
     saveRecentQueries([])
-    setOpenTray(null)
+    if (pinnedQueries.length === 0) setOpenTray(null)
   }
 
   const engineLabel = status?.llm_available ? 'Live AI · Groq' : 'Instant rules'
@@ -770,37 +845,108 @@ export default function App() {
 
                       <div id="tray-compare" className="browse-popover browse-popover-compare">
                         <div className="browse-popover-head">
-                          <h2>Quick State Comparison</h2>
-                          <span>Side-by-side average ₹/qtl</span>
-                        </div>
-                        <form className="compare-form" onSubmit={submitCompare}>
-                          <label className="compare-field">
-                            <span>Commodity</span>
-                            <select value={cmpCrop} onChange={(e) => setCmpCrop(e.target.value)}>
-                              {meta.commodities.map((c) => (
-                                <option key={c} value={c}>{c}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <div className="compare-pair">
-                            <label className="compare-field">
-                              <span>State A</span>
-                              <select value={cmpStateA} onChange={(e) => setCmpStateA(e.target.value)}>
-                                {meta.states.map((s) => (
-                                  <option key={s} value={s}>{s}</option>
-                                ))}
-                              </select>
-                            </label>
-                            <span className="compare-vs" aria-hidden="true">vs</span>
-                            <label className="compare-field">
-                              <span>State B</span>
-                              <select value={cmpStateB} onChange={(e) => setCmpStateB(e.target.value)}>
-                                {meta.states.map((s) => (
-                                  <option key={s} value={s}>{s}</option>
-                                ))}
-                              </select>
-                            </label>
+                          <h2>Quick Comparison</h2>
+                          <div className="compare-tabs" role="tablist" aria-label="Comparison mode">
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={cmpMode === 'states'}
+                              className={`compare-tab ${cmpMode === 'states' ? 'is-active' : ''}`}
+                              onClick={() => setCmpMode('states')}
+                            >
+                              By States
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={cmpMode === 'crops'}
+                              className={`compare-tab ${cmpMode === 'crops' ? 'is-active' : ''}`}
+                              onClick={() => setCmpMode('crops')}
+                            >
+                              By Crops
+                            </button>
                           </div>
+                        </div>
+
+                        <form className="compare-form" onSubmit={submitCompare}>
+                          {cmpMode === 'states' ? (
+                            <>
+                              <label className="compare-field">
+                                <span>Commodity</span>
+                                <select value={cmpCrop} onChange={(e) => setCmpCrop(e.target.value)}>
+                                  {meta.commodities.map((c) => (
+                                    <option key={c} value={c}>{c}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <div className="compare-pair">
+                                <label className="compare-field">
+                                  <span>State A</span>
+                                  <select value={cmpStateA} onChange={(e) => setCmpStateA(e.target.value)}>
+                                    {meta.states.map((s) => (
+                                      <option key={s} value={s}>{s}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <button
+                                  type="button"
+                                  className="compare-swap-btn"
+                                  onClick={swapCompareStates}
+                                  title="Swap states"
+                                  aria-label="Swap State A and State B"
+                                >
+                                  <SwapIcon />
+                                </button>
+                                <label className="compare-field">
+                                  <span>State B</span>
+                                  <select value={cmpStateB} onChange={(e) => setCmpStateB(e.target.value)}>
+                                    {meta.states.map((s) => (
+                                      <option key={s} value={s}>{s}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                              </div>
+                              <label className="compare-field">
+                                <span>3rd State (optional)</span>
+                                <select value={cmpStateC} onChange={(e) => setCmpStateC(e.target.value)}>
+                                  <option value="">None (2-state comparison)</option>
+                                  {meta.states.map((s) => (
+                                    <option key={s} value={s}>{s}</option>
+                                  ))}
+                                </select>
+                              </label>
+                            </>
+                          ) : (
+                            <>
+                              <div className="compare-field">
+                                <span>Select 2–4 crops ({cmpCrops.length} selected)</span>
+                                <div className="compare-crop-grid">
+                                  {meta.commodities.map((c) => {
+                                    const active = cmpCrops.includes(c)
+                                    return (
+                                      <button
+                                        key={c}
+                                        type="button"
+                                        className={`compare-crop-chip ${active ? 'is-active' : ''}`}
+                                        onClick={() => toggleCompareCrop(c)}
+                                      >
+                                        {c}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                              <label className="compare-field">
+                                <span>Region scope</span>
+                                <select value={cmpCropState} onChange={(e) => setCmpCropState(e.target.value)}>
+                                  <option value="">All India (12 states)</option>
+                                  {meta.states.map((s) => (
+                                    <option key={s} value={s}>{s}</option>
+                                  ))}
+                                </select>
+                              </label>
+                            </>
+                          )}
                           <button type="submit" className="compare-submit">
                             Compare wholesale rates
                           </button>
@@ -808,7 +954,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {recentQueries.length > 0 && (
+                    {(pinnedQueries.length > 0 || recentQueries.length > 0) && (
                       <div
                         className={`browse-group ${openTray === 'recent' ? 'is-open' : ''}`}
                         onMouseEnter={() => openMenu('recent')}
@@ -821,31 +967,69 @@ export default function App() {
                           aria-controls="tray-recent"
                           onClick={() => openMenu(openTray === 'recent' ? null : 'recent')}
                         >
-                          <ClockIcon />
-                          <span>Recent</span>
-                          <span className="browse-count">{recentQueries.length}</span>
+                          {pinnedQueries.length > 0 ? <BookmarkIcon filled /> : <ClockIcon />}
+                          <span>{pinnedQueries.length > 0 ? 'Saved' : 'Recent'}</span>
+                          <span className="browse-count">
+                            {pinnedQueries.length > 0 ? pinnedQueries.length : recentQueries.length}
+                          </span>
                         </button>
 
                         <div id="tray-recent" className="browse-popover browse-popover-recent">
-                          <div className="browse-popover-head">
-                            <h2>Recent Searches</h2>
-                            <button type="button" className="recent-clear-btn" onClick={clearRecent}>
-                              Clear
-                            </button>
-                          </div>
-                          <div className="recent-list">
-                            {recentQueries.map((rq) => (
-                              <button
-                                key={rq}
-                                type="button"
-                                className="recent-item"
-                                onClick={() => void run(rq)}
-                              >
-                                <span>{rq}</span>
-                                <ArrowRightIcon />
-                              </button>
-                            ))}
-                          </div>
+                          {pinnedQueries.length > 0 && (
+                            <div className="recent-section">
+                              <div className="browse-popover-head">
+                                <h2>Saved Watchlist</h2>
+                                <span>{pinnedQueries.length} pinned</span>
+                              </div>
+                              <div className="recent-list">
+                                {pinnedQueries.map((pq) => (
+                                  <div key={pq} className="recent-row">
+                                    <button
+                                      type="button"
+                                      className="recent-item"
+                                      onClick={() => void run(pq)}
+                                    >
+                                      <span>{pq}</span>
+                                      <ArrowRightIcon />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="recent-unpin-btn"
+                                      onClick={() => togglePin(pq)}
+                                      title="Remove from saved"
+                                      aria-label={`Remove ${pq} from saved`}
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {recentQueries.length > 0 && (
+                            <div className={`recent-section ${pinnedQueries.length > 0 ? 'recent-section-spaced' : ''}`}>
+                              <div className="browse-popover-head">
+                                <h2>Recent Searches</h2>
+                                <button type="button" className="recent-clear-btn" onClick={clearRecent}>
+                                  Clear
+                                </button>
+                              </div>
+                              <div className="recent-list">
+                                {recentQueries.map((rq) => (
+                                  <button
+                                    key={rq}
+                                    type="button"
+                                    className="recent-item"
+                                    onClick={() => void run(rq)}
+                                  >
+                                    <span>{rq}</span>
+                                    <ArrowRightIcon />
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}
@@ -1083,6 +1267,7 @@ export default function App() {
 
               if (isLatest) {
                 const canCalc = Boolean(r && r.count > 0 && extractRateOptions(r.columns, r.rows).length > 0)
+                const saved = isPinned(turn.question)
                 return (
                   <article key={turn.id} className="turn" data-streaming={turn.isStreaming ? 'true' : 'false'}>
                     <div className="turn-actionbar">
@@ -1108,6 +1293,16 @@ export default function App() {
                           )}
                           <button
                             type="button"
+                            className={`quiet-action ${saved ? 'is-active' : ''}`}
+                            aria-pressed={saved}
+                            onClick={() => togglePin(turn.question)}
+                            title={saved ? 'Remove from Saved Watchlist' : 'Pin to Saved Watchlist'}
+                          >
+                            <BookmarkIcon filled={saved} />
+                            <span>{saved ? 'Saved' : 'Save'}</span>
+                          </button>
+                          <button
+                            type="button"
                             className={`quiet-action ${sharedId === turn.id ? 'is-copied' : ''}`}
                             onClick={() => void shareTurn(turn.id, turn.question)}
                             title="Copy shareable link to this mandi report"
@@ -1126,6 +1321,15 @@ export default function App() {
                               <span>{copiedId === turn.id ? 'Copied' : 'Copy'}</span>
                             </button>
                           )}
+                          <button
+                            type="button"
+                            className="quiet-action quiet-action-icon"
+                            onClick={() => window.print()}
+                            title="Print or save wholesale report as PDF"
+                            aria-label="Print or save report as PDF"
+                          >
+                            <PrintIcon />
+                          </button>
                         </div>
                       )}
                     </div>

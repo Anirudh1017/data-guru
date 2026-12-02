@@ -525,7 +525,7 @@
   width: min(560px, calc(100vw - 48px));
 }
 .browse-popover-compare {
-  width: min(390px, calc(100vw - 48px));
+  width: min(416px, calc(100vw - 48px));
 }
 .browse-popover-recent {
   width: min(380px, calc(100vw - 48px));
@@ -674,7 +674,33 @@
   color: var(--on-ink-muted);
 }
 
-/* Quick State Comparison Popover */
+/* Quick State & Crop Comparison Popover */
+.compare-tabs {
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+}
+.compare-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color var(--m-in) var(--m-ease), color var(--m-in) var(--m-ease);
+}
+.compare-tab.is-active {
+  background: var(--seg-thumb);
+  color: var(--ink);
+  box-shadow: var(--seg-thumb-shadow);
+}
 .compare-form {
   display: flex;
   flex-direction: column;
@@ -686,11 +712,49 @@
   align-items: end;
   gap: 8px;
 }
-.compare-vs {
-  font-size: 11.5px;
-  font-weight: 600;
+.compare-swap-btn {
+  width: 32px;
+  height: 35px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
   color: var(--muted);
-  padding-bottom: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color var(--m-in) var(--m-ease), color var(--m-in) var(--m-ease), background-color var(--m-in) var(--m-ease);
+}
+.compare-swap-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.compare-crop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.compare-crop-chip {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--m-in) var(--m-ease), border-color var(--m-in) var(--m-ease), color var(--m-in) var(--m-ease);
+}
+.compare-crop-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+.compare-crop-chip.is-active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
 }
 .compare-field {
   display: flex;
@@ -738,7 +802,35 @@
   transform: translateY(1px);
 }
 
-/* Recent Searches Popover */
+/* Saved Watchlist & Recent Searches Popover */
+.recent-section-spaced {
+  margin-top: 12px;
+}
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.recent-unpin-btn {
+  width: 28px;
+  height: 32px;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--m-in) var(--m-ease), color var(--m-in) var(--m-ease);
+}
+.recent-unpin-btn:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
 .recent-clear-btn {
   border: 0;
   background: transparent;
@@ -1025,6 +1117,10 @@
   background: var(--ink-hover);
   border-color: var(--ink-hover);
   color: var(--on-ink);
+}
+.quiet-action-icon {
+  width: 34px;
+  padding: 0;
 }
 
 /* Main Answer Sheet (Test Gemini v6.1 .document-card spaciousness) */
@@ -1731,6 +1827,51 @@ tbody tr:hover td {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- Clean Print / Save PDF Wholesale Report ---------- */
+@media print {
+  :root,
+  html[data-theme='dark'],
+  html[data-theme='light'] {
+    --bg: #ffffff;
+    --surface: #f5f5f5;
+    --surface-2: #ffffff;
+    --surface-tint: #fafafa;
+    --ink: #0a0a0a;
+    --text-2: #222222;
+    --muted: #555555;
+    --border: #d4d4d4;
+    --border-strong: #999999;
+    --accent: #0a0a0a;
+    --accent-deep: #0a0a0a;
+    color-scheme: light;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0a0a0a !important;
+  }
+  .topbar,
+  .workbench-center,
+  .turn-actionbar-actions,
+  .followups,
+  .turn-collapsed,
+  .turn-footer,
+  .table-tools,
+  .chart-toggle,
+  .calc-drawer {
+    display: none !important;
+  }
+  .page {
+    max-width: 100%;
+    padding: 0;
+    min-height: auto;
+  }
+  .turn-actionbar,
+  .turn-sheet {
+    box-shadow: none !important;
+    border: 1px solid #d4d4d4 !important;
   }
 }
 
